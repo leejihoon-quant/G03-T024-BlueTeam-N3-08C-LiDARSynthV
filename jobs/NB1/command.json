@@ -1,6 +1,6 @@
 {
-  "job_id": 4,
+  "job_id": 5,
   "action": "run",
   "script": "jobs/NB1/task.py",
-  "note": "NB1 Master: Data(part09-10) -> Physics Calib -> Web 3D Real Export"
+  "note": "Acc1 NB1 MEGA: E0 -> E1(s42,s102) -> E2 (140 ep GPU)"
 }
