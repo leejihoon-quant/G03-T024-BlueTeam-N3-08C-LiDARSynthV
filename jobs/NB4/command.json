@@ -1,0 +1,6 @@
+{
+  "job_id": 1,
+  "action": "run",
+  "script": "jobs/NB4/task.py",
+  "note": "NB4: Full E1 Standard Aug (30 ep GPU)"
+}
