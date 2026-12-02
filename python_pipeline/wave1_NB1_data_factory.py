@@ -74,8 +74,7 @@ def extract_keyframes_only(tgz_path: Path, dest_dir: Path) -> int:
 
 
 def main():
-    print("=== [LiDARSynthV · NB1] Starting Automated Data Factory ===", flush=True)
-    sh("pip install -q nuscenes-devkit pyquaternion tqdm")
+    print("=== [LiDARSynthV · NB1] Starting Automated Data Factory (Zero-Pip FastLoader) ===", flush=True)
 
     SUBSET_DIR.mkdir(parents=True, exist_ok=True)
     LOCAL_WORK.mkdir(parents=True, exist_ok=True)
@@ -106,12 +105,11 @@ def main():
         marker.write_text(f"extracted={n}\n", encoding="utf-8")
         print(f"[NB1] Finished {part}: +{n} keyframes saved to Drive.", flush=True)
 
-    # 3. Inspect available scenes & build clean Train/Val/Test splits
-    from nuscenes.nuscenes import NuScenes
-    from pyquaternion import Quaternion
+    # 3. Inspect available scenes & build clean Train/Val/Test splits using zero-pip FastNuScenes
+    from fast_nuscenes import FastNuScenes
 
-    print("[NB1] Loading NuScenes metadata & discovering available scenes...", flush=True)
-    nusc = NuScenes(version="v1.0-trainval", dataroot=str(SUBSET_DIR), verbose=False)
+    print("[NB1] Loading NuScenes metadata via FastNuScenes...", flush=True)
+    nusc = FastNuScenes(SUBSET_DIR, version="v1.0-trainval")
 
     available_clear_sg = []
     available_clear_other = []
@@ -119,14 +117,12 @@ def main():
     available_rain_other = []
     available_night_sg = []
 
-    for sc in nusc.scene:
-        first_sample = nusc.get("sample", sc["first_sample_token"])
-        sd = nusc.get("sample_data", first_sample["data"]["LIDAR_TOP"])
-        lidar_path = SUBSET_DIR / sd["filename"]
-        if not lidar_path.exists():
+    for sc in nusc.scenes:
+        sd = nusc.sample_lidar.get(sc["first_sample_token"])
+        if sd is None or not (SUBSET_DIR / sd["filename"]).exists():
             continue
 
-        loc = nusc.get("log", sc["log_token"])["location"].lower()
+        loc = nusc.get_scene_location(sc).lower()
         desc = sc["description"].lower()
         is_sg = "singapore" in loc
         is_rain = ("rain" in desc) or ("wet" in desc)
@@ -144,7 +140,7 @@ def main():
         else:
             available_clear_other.append(info)
 
-    # Hold out 20% of clear scenes for test_clear, split real rain scenes 40% val_rain / 60% test_rain
+    # Hold out 15% of clear scenes for test_clear, split real rain/night scenes 40% val_rain / 60% test_rain
     all_clear = available_clear_sg + available_clear_other
     all_rain = available_rain_sg + available_rain_other + available_night_sg
 
@@ -168,62 +164,49 @@ def main():
     train_tokens = {s["token"] for s in splits["train_clear"]}
     print(f"[NB1] Extracting Real VN Object Bank from {len(train_tokens)} train_clear scenes...", flush=True)
 
-    for sc in nusc.scene:
+    for sc in nusc.scenes:
         if sc["token"] not in train_tokens:
             continue
         tok = sc["first_sample_token"]
         while tok:
-            sample = nusc.get("sample", tok)
-            sd = nusc.get("sample_data", sample["data"]["LIDAR_TOP"])
-            lp = SUBSET_DIR / sd["filename"]
-            if lp.exists():
-                raw = np.fromfile(lp, dtype=np.float32).reshape(-1, 5)
-                pts = raw[:, :4].copy()
-                pts[:, 3] = np.clip(pts[:, 3] / 255.0, 0.0, 1.0)
-                cs = nusc.get("calibrated_sensor", sd["calibrated_sensor_token"])
-                ego = nusc.get("ego_pose", sd["ego_pose_token"])
-
-                for ann_tok in sample["anns"]:
-                    ann = nusc.get("sample_annotation", ann_tok)
-                    vn_cls = VN_CLASS_MAP.get(ann["category_name"])
-                    if vn_cls is None or len(bank_meta[vn_cls]) >= max_per_cls[vn_cls]:
+            res = nusc.load_lidar_and_boxes(tok, VN_CLASS_MAP, max_xy=46.0)
+            if res is not None:
+                pts, boxes = res
+                for b in boxes:
+                    vn_cls = b["class"]
+                    if len(bank_meta[vn_cls]) >= max_per_cls[vn_cls]:
                         continue
-                    center = np.array(ann["translation"]) - np.array(ego["translation"])
-                    center = Quaternion(ego["rotation"]).inverse.rotate(center)
-                    center = center - np.array(cs["translation"])
-                    center = Quaternion(cs["rotation"]).inverse.rotate(center)
-                    rng_m = float(np.linalg.norm(center[:2]))
+                    rng_m = float(np.hypot(b["cx"], b["cy"]))
                     if rng_m < 3.0 or rng_m > 45.0:
                         continue
-
-                    w, l, h = ann["size"]
-                    rot = Quaternion(cs["rotation"]).inverse * Quaternion(ego["rotation"]).inverse * Quaternion(ann["rotation"])
-                    yaw = float(rot.yaw_pitch_roll[0])
-
+                    center = np.array([b["cx"], b["cy"], b["cz"]], dtype=np.float32)
                     rel = pts[:, :3] - center
-                    cos_y, sin_y = np.cos(-yaw), np.sin(-yaw)
+                    cos_y, sin_y = np.cos(-b["yaw"]), np.sin(-b["yaw"])
                     rx = rel[:, 0] * cos_y - rel[:, 1] * sin_y
                     ry = rel[:, 0] * sin_y + rel[:, 1] * cos_y
                     rz = rel[:, 2]
-                    in_box = (np.abs(rx) <= l / 2) & (np.abs(ry) <= w / 2) & (np.abs(rz) <= h / 2)
+                    in_box = (
+                        (np.abs(rx) <= b["dx"] / 2)
+                        & (np.abs(ry) <= b["dy"] / 2)
+                        & (np.abs(rz) <= b["dz"] / 2)
+                    )
                     obj_pts = pts[in_box]
                     min_pts = 20 if vn_cls == "motorbike" else 15
                     if len(obj_pts) >= min_pts:
-                        # Store centered points for easy re-placement
                         local_pts = obj_pts.copy()
-                        local_pts[:, :3] -= center.astype(np.float32)
+                        local_pts[:, :3] -= center
                         bank_pts[vn_cls].append(local_pts)
                         bank_meta[vn_cls].append({
-                            "id": ann_tok[:8],
+                            "id": b["id"],
                             "class": vn_cls,
                             "orig_range": round(rng_m, 2),
-                            "dx": float(l),
-                            "dy": float(w),
-                            "dz": float(h),
-                            "orig_yaw": yaw,
+                            "dx": b["dx"],
+                            "dy": b["dy"],
+                            "dz": b["dz"],
+                            "orig_yaw": b["yaw"],
                             "num_points": int(len(obj_pts)),
                         })
-            tok = sample["next"]
+            tok = nusc.samples[tok]["next"]
             if all(len(bank_meta[c]) >= max_per_cls[c] for c in max_per_cls):
                 break
         if all(len(bank_meta[c]) >= max_per_cls[c] for c in max_per_cls):
