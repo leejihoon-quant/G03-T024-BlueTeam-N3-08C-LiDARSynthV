@@ -1,6 +1,6 @@
 {
-  "job_id": 3,
+  "job_id": 4,
   "action": "run",
   "script": "jobs/NB3/task.py",
-  "note": "Wave 1 NB3 (Job #3): Zero-pip CenterPoint-Pillars E0 Baseline"
+  "note": "NB3: Full E0 Clear Baseline (30 ep GPU)"
 }
