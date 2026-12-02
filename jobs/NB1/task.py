@@ -16,7 +16,7 @@ from train_experiment import RESULTS_DIR, run_stage_experiment
 
 if __name__ == "__main__":
     print("=== [Acc 1 · NB1 MEGA] Baselines Pack: E0 -> E1(s42, s102) -> E2 ===", flush=True)
-    run_stage_experiment(exp_mode="E0", run_tag="E0_s42", seed=42, epochs=35, batch_size=16, require_calib=False, save_preds=True)
+    run_stage_experiment(exp_mode="E0", run_tag="E0_s42", seed=42, epochs=35, batch_size=16, require_calib=False, save_preds=True, is_cache_builder=True)
     r1 = run_stage_experiment(exp_mode="E1", run_tag="E1_s42", seed=42, epochs=35, batch_size=16, require_calib=False)
     r2 = run_stage_experiment(exp_mode="E1", run_tag="E1_s102", seed=102, epochs=35, batch_size=16, require_calib=False)
 
