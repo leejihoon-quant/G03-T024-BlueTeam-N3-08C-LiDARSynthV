@@ -22,7 +22,10 @@ from __future__ import annotations
 import json
 import math
 import random
+import shutil
+import tarfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -348,6 +351,93 @@ def evaluate_model_on_tokens(
     return overall, by_range, saved_samples
 
 
+LOCAL_CACHE_DIR = Path("/content/local_subset_vn")
+
+
+def ensure_local_ssd_cache(
+    is_builder: bool = False,
+    max_train_frames: int = 2600,
+    max_test_frames: int = 400,
+) -> Path:
+    """
+    Eliminates Google Drive FUSE I/O bottleneck (>15 min/epoch -> ~10s/epoch):
+    - NB1 (is_builder=True) builds a single uncompressed `subset_vn/lidar_cache.tar`
+      containing v1.0-trainval metadata JSONs + all needed train/val/test keyframes.
+    - NB1, NB2, NB3 extract that single archive once to `/content/local_subset_vn/` (NVMe SSD).
+    """
+    ready_marker = LOCAL_CACHE_DIR / ".local_ready"
+    if ready_marker.exists():
+        return LOCAL_CACHE_DIR
+
+    tar_on_drive = SUBSET_DIR / "lidar_cache.tar"
+    local_tar = Path("/content/lidar_cache.tar")
+
+    if not tar_on_drive.exists():
+        if is_builder:
+            print("[SSD-CACHE] Building single archive lidar_cache.tar from Drive (1-time, 8-thread read)...", flush=True)
+            t0 = time.time()
+            nusc_drive = FastNuScenes(SUBSET_DIR, version="v1.0-trainval")
+            splits = json.loads((SUBSET_DIR / "splits.json").read_text(encoding="utf-8"))
+
+            toks = (
+                collect_tokens_for_scenes(nusc_drive, splits["train_clear"], max_frames=max_train_frames)
+                + collect_tokens_for_scenes(nusc_drive, splits["test_clear"], max_frames=max_test_frames)
+                + collect_tokens_for_scenes(nusc_drive, splits["test_rain"], max_frames=max_test_frames)
+                + collect_tokens_for_scenes(nusc_drive, splits.get("val_rain", []), max_frames=500)
+            )
+            rel_files = sorted({nusc_drive.sample_lidar[t]["filename"] for t in toks if t in nusc_drive.sample_lidar})
+            print(f"[SSD-CACHE] Packing {len(rel_files)} unique LiDAR keyframes + metadata JSONs...", flush=True)
+
+            LOCAL_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            # Copy metadata JSONs locally
+            meta_src = SUBSET_DIR / "v1.0-trainval"
+            meta_dst = LOCAL_CACHE_DIR / "v1.0-trainval"
+            if not meta_dst.exists():
+                shutil.copytree(meta_src, meta_dst)
+
+            # Parallel copy of needed .pcd.bin files from Drive FUSE -> Local NVMe SSD
+            def _copy_one(rel_path: str):
+                src = SUBSET_DIR / rel_path
+                dst = LOCAL_CACHE_DIR / rel_path
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                if not dst.exists() and src.exists():
+                    shutil.copyfile(src, dst)
+
+            with ThreadPoolExecutor(max_workers=8) as ex:
+                list(ex.map(_copy_one, rel_files))
+
+            print(f"[SSD-CACHE] Parallel FUSE->SSD copy finished in {time.time()-t0:.1f}s. Packing tar for NB2/NB3...", flush=True)
+            with tarfile.open(local_tar, "w") as tf:
+                tf.add(meta_dst, arcname="v1.0-trainval")
+                tf.add(LOCAL_CACHE_DIR / "samples", arcname="samples")
+
+            tmp_drive_tar = SUBSET_DIR / "lidar_cache.tar.tmp"
+            shutil.copyfile(local_tar, tmp_drive_tar)
+            tmp_drive_tar.replace(tar_on_drive)
+            local_tar.unlink(missing_ok=True)
+            ready_marker.write_text("ok", encoding="utf-8")
+            print(f"[SSD-CACHE] Published {tar_on_drive} ({tar_on_drive.stat().st_size / 1e6:.1f} MB) in {time.time()-t0:.1f}s!", flush=True)
+            return LOCAL_CACHE_DIR
+        else:
+            waited = 0
+            while not tar_on_drive.exists():
+                print(f"[SSD-CACHE WAIT] Waiting for NB1 to finish packing lidar_cache.tar... elapsed={waited}s", flush=True)
+                time.sleep(20)
+                waited += 20
+
+    # Extract single archive from Drive -> Local NVMe SSD (~10-15s total!)
+    t0 = time.time()
+    print(f"[SSD-CACHE] Copying single archive {tar_on_drive.name} ({tar_on_drive.stat().st_size / 1e6:.1f} MB) -> local SSD...", flush=True)
+    shutil.copyfile(tar_on_drive, local_tar)
+    LOCAL_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(local_tar, "r") as tf:
+        tf.extractall(path=LOCAL_CACHE_DIR)
+    local_tar.unlink(missing_ok=True)
+    ready_marker.write_text("ok", encoding="utf-8")
+    print(f"[SSD-CACHE] Extracted to {LOCAL_CACHE_DIR} in {time.time()-t0:.1f}s! Zero Drive FUSE reads from here on.", flush=True)
+    return LOCAL_CACHE_DIR
+
+
 def run_stage_experiment(
     exp_mode: str,
     run_tag: str,
@@ -361,6 +451,7 @@ def run_stage_experiment(
     include_val_rain: bool = False,
     lr: float = 2e-3,
     save_preds: bool = False,
+    is_cache_builder: bool = False,
 ) -> Dict:
     """Runs one complete training + evaluation stage with automatic skip-if-already-completed."""
     print(f"\n================ [STAGE START: {run_tag} | mode={exp_mode} | seed={seed} | ep={epochs}] ================", flush=True)
@@ -382,12 +473,19 @@ def run_stage_experiment(
         weather_calib = json.loads((CALIB_DIR / "best_weather_params.json").read_text(encoding="utf-8"))
         print(f"[{run_tag}] Loaded calibrated weather params: {weather_calib}", flush=True)
 
+    # Stage local NVMe SSD cache once per Colab session (80-100x faster than Drive FUSE)
+    local_root = ensure_local_ssd_cache(
+        is_builder=is_cache_builder,
+        max_train_frames=max_train_frames,
+        max_test_frames=max_test_frames,
+    )
+
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     use_amp = torch.cuda.is_available()
     gpu_name = torch.cuda.get_device_name(0) if use_amp else "CPU"
-    print(f"[{run_tag}] Device={device} | GPU={gpu_name} | AMP={use_amp}", flush=True)
+    print(f"[{run_tag}] Device={device} | GPU={gpu_name} | AMP={use_amp} | DataRoot={local_root}", flush=True)
 
-    nusc = FastNuScenes(SUBSET_DIR, version="v1.0-trainval")
+    nusc = FastNuScenes(local_root, version="v1.0-trainval")
     splits = json.loads((SUBSET_DIR / "splits.json").read_text(encoding="utf-8"))
 
     train_tokens = collect_tokens_for_scenes(nusc, splits["train_clear"], max_frames=max_train_frames)

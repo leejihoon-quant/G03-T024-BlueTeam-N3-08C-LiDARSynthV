@@ -111,7 +111,8 @@ def run_final_packager():
         scored.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
 
         WEB_EXPORT_DIR.mkdir(parents=True, exist_ok=True)
-        nusc = FastNuScenes(SUBSET_DIR, version="v1.0-trainval")
+        local_root = Path("/content/local_subset_vn")
+        nusc = FastNuScenes(local_root if (local_root / ".local_ready").exists() else SUBSET_DIR, version="v1.0-trainval")
         index_items = []
         for rank, (gain, c_e5, n_gt, tok, gts, p0, p5) in enumerate(scored[:5], start=1):
             res = nusc.load_lidar_and_boxes(tok, VN_CLASS_MAP, max_xy=47.5)
