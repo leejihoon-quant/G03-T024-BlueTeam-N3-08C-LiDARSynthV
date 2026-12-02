@@ -1,0 +1,85 @@
+=== [Acc 3 · NB3 MEGA] Hero E5 (s42, s202) -> E6 Upper-Bound -> Master Packager ===
+
+================ [STAGE START: E5_s42 | mode=E5 | seed=42 | ep=40] ================
+[GATE OPEN] Found real dataset at /content/drive/MyDrive/LiDARSynthV/subset_vn (test_rain=79)
+[GATE OPEN] Ready: NB1 Stage 2 Physics Rain Calibration (/content/drive/MyDrive/LiDARSynthV/calibration/best_weather_params.json)
+[E5_s42] Loaded calibrated weather params: {'alpha_scale': 0.2, 'backscatter_scale': 0.1, 'wet_road_level': 0.9, 'js_intensity': 0.0164, 'js_range': 0.0004, 'combined_js': 0.01, 'avg_points': 27645.7}
+[E5_s42] Device=cuda | GPU=Tesla T4 | AMP=True | DataRoot=/content/local_subset_vn
+[E5_s42] Frames -> train=2600 | test_clear=400 | test_rain=400
+[E5_s42] Loaded Real VN Object Bank (1,500 real LiDAR objects).
+  [E5_s42] Ep 01/40 | Loss=2.7736 (hm=2.001, l1=0.386) | 0.8m
+  [E5_s42] Ep 05/40 | Loss=1.7561 (hm=1.230, l1=0.263) | 4.0m
+  [E5_s42] Ep 10/40 | Loss=1.5179 (hm=1.046, l1=0.236) | 7.7m
+  [E5_s42] Ep 15/40 | Loss=1.3936 (hm=0.951, l1=0.221) | 11.3m
+  [E5_s42] Ep 20/40 | Loss=1.2874 (hm=0.870, l1=0.209) | 14.9m
+  [E5_s42] Ep 25/40 | Loss=1.2085 (hm=0.808, l1=0.200) | 18.5m
+  [E5_s42] Ep 30/40 | Loss=1.1566 (hm=0.765, l1=0.196) | 22.2m
+  [E5_s42] Ep 35/40 | Loss=1.1069 (hm=0.727, l1=0.190) | 26.0m
+  [E5_s42] Ep 40/40 | Loss=1.0933 (hm=0.716, l1=0.189) | 29.7m
+[E5_s42] Evaluating on test_clear (400) & test_rain (400)...
+<<< [STAGE DONE: E5_s42] Clear mAP=29.35 | Rain mAP=26.01 (Moto=8.22, Ped=18.1)
+
+================ [STAGE START: E5_s202 | mode=E5 | seed=202 | ep=40] ================
+[GATE OPEN] Found real dataset at /content/drive/MyDrive/LiDARSynthV/subset_vn (test_rain=79)
+[GATE OPEN] Ready: NB1 Stage 2 Physics Rain Calibration (/content/drive/MyDrive/LiDARSynthV/calibration/best_weather_params.json)
+[E5_s202] Loaded calibrated weather params: {'alpha_scale': 0.2, 'backscatter_scale': 0.1, 'wet_road_level': 0.9, 'js_intensity': 0.0164, 'js_range': 0.0004, 'combined_js': 0.01, 'avg_points': 27645.7}
+[E5_s202] Device=cuda | GPU=Tesla T4 | AMP=True | DataRoot=/content/local_subset_vn
+[E5_s202] Frames -> train=2600 | test_clear=400 | test_rain=400
+[E5_s202] Loaded Real VN Object Bank (1,500 real LiDAR objects).
+  [E5_s202] Ep 01/40 | Loss=3.1953 (hm=2.351, l1=0.422) | 0.8m
+  [E5_s202] Ep 05/40 | Loss=1.7813 (hm=1.242, l1=0.269) | 3.7m
+  [E5_s202] Ep 10/40 | Loss=1.5271 (hm=1.050, l1=0.239) | 7.6m
+  [E5_s202] Ep 15/40 | Loss=1.3862 (hm=0.942, l1=0.222) | 11.6m
+  [E5_s202] Ep 20/40 | Loss=1.2832 (hm=0.864, l1=0.210) | 15.5m
+  [E5_s202] Ep 25/40 | Loss=1.2157 (hm=0.811, l1=0.202) | 19.4m
+  [E5_s202] Ep 30/40 | Loss=1.1382 (hm=0.751, l1=0.194) | 23.3m
+  [E5_s202] Ep 35/40 | Loss=1.0985 (hm=0.718, l1=0.190) | 27.1m
+  [E5_s202] Ep 40/40 | Loss=1.0828 (hm=0.706, l1=0.189) | 30.7m
+[E5_s202] Evaluating on test_clear (400) & test_rain (400)...
+<<< [STAGE DONE: E5_s202] Clear mAP=26.76 | Rain mAP=24.89 (Moto=10.43, Ped=14.84)
+
+================ [STAGE START: E6_upperbound | mode=E6 | seed=202 | ep=15] ================
+[GATE OPEN] Found real dataset at /content/drive/MyDrive/LiDARSynthV/subset_vn (test_rain=79)
+[GATE OPEN] Ready: NB1 Stage 2 Physics Rain Calibration (/content/drive/MyDrive/LiDARSynthV/calibration/best_weather_params.json)
+[E6_upperbound] Loaded calibrated weather params: {'alpha_scale': 0.2, 'backscatter_scale': 0.1, 'wet_road_level': 0.9, 'js_intensity': 0.0164, 'js_range': 0.0004, 'combined_js': 0.01, 'avg_points': 27645.7}
+[E6_upperbound] Device=cuda | GPU=Tesla T4 | AMP=True | DataRoot=/content/local_subset_vn
+[E6_upperbound] E6 mode: added 500 real val_rain frames (x3 oversampled)
+[E6_upperbound] Frames -> train=4100 | test_clear=400 | test_rain=400
+[E6_upperbound] Loaded Real VN Object Bank (1,500 real LiDAR objects).
+[E6_upperbound] Initialized weights from E5_s202_final.pth
+  [E6_upperbound] Ep 01/15 | Loss=1.2193 (hm=0.820, l1=0.200) | 1.2m
+  [E6_upperbound] Ep 05/15 | Loss=1.1681 (hm=0.780, l1=0.194) | 6.2m
+  [E6_upperbound] Ep 10/15 | Loss=1.0925 (hm=0.722, l1=0.185) | 12.3m
+  [E6_upperbound] Ep 15/15 | Loss=1.0731 (hm=0.705, l1=0.184) | 18.5m
+[E6_upperbound] Evaluating on test_clear (400) & test_rain (400)...
+<<< [STAGE DONE: E6_upperbound] Clear mAP=31.1 | Rain mAP=31.17 (Moto=12.78, Ped=21.01)
+
+=== [Acc 3 · NB3 FINAL] Master Benchmark Aggregator & Top-5 Web 3D Showcase Miner ===
+  [NB3-FINAL] Waiting for peer notebooks (2 left): ['E4_s42', 'E5_s102']
+  [NB3-FINAL] Waiting for peer notebooks (2 left): ['E4_s42', 'E5_s102']
+  [NB3-FINAL] Waiting for peer notebooks (2 left): ['E4_s42', 'E5_s102']
+  [NB3-FINAL] Waiting for peer notebooks (2 left): ['E4_s42', 'E5_s102']
+  [NB3-FINAL] Waiting for peer notebooks (2 left): ['E4_s42', 'E5_s102']
+  [NB3-FINAL] Waiting for peer notebooks (2 left): ['E4_s42', 'E5_s102']
+  [NB3-FINAL] Waiting for peer notebooks (2 left): ['E4_s42', 'E5_s102']
+  [NB3-FINAL] Waiting for peer notebooks (2 left): ['E4_s42', 'E5_s102']
+  [NB3-FINAL] Waiting for peer notebooks (2 left): ['E4_s42', 'E5_s102']
+  [NB3-FINAL] Waiting for peer notebooks (2 left): ['E4_s42', 'E5_s102']
+  [NB3-FINAL] Waiting for peer notebooks (2 left): ['E4_s42', 'E5_s102']
+  [NB3-FINAL] Waiting for peer notebooks (2 left): ['E4_s42', 'E5_s102']
+  [NB3-FINAL] Waiting for peer notebooks (2 left): ['E4_s42', 'E5_s102']
+  [NB3-FINAL] Waiting for peer notebooks (2 left): ['E4_s42', 'E5_s102']
+  [NB3-FINAL] Waiting for peer notebooks (2 left): ['E4_s42', 'E5_s102']
+  [NB3-FINAL] Waiting for peer notebooks (2 left): ['E4_s42', 'E5_s102']
+  [NB3-FINAL] Waiting for peer notebooks (2 left): ['E4_s42', 'E5_s102']
+  [NB3-FINAL] Waiting for peer notebooks (2 left): ['E4_s42', 'E5_s102']
+  [NB3-FINAL] Waiting for peer notebooks (2 left): ['E4_s42', 'E5_s102']
+  [NB3-FINAL] Waiting for peer notebooks (2 left): ['E4_s42', 'E5_s102']
+  [NB3-FINAL] Waiting for peer notebooks (2 left): ['E4_s42', 'E5_s102']
+  [NB3-FINAL] Waiting for peer notebooks (2 left): ['E4_s42', 'E5_s102']
+  [NB3-FINAL] Waiting for peer notebooks (2 left): ['E4_s42', 'E5_s102']
+  [NB3-FINAL] Waiting for peer notebooks (2 left): ['E4_s42', 'E5_s102']
+  [NB3-FINAL] Waiting for peer notebooks (2 left): ['E4_s42', 'E5_s102']
+  [NB3-FINAL] Waiting for peer notebooks (2 left): ['E4_s42', 'E5_s102']
+  [NB3-FINAL] Waiting for peer notebooks (2 left): ['E4_s42', 'E5_s102']
+  [NB3-FINAL] Waiting for peer notebooks (2 left): ['E4_s42', 'E5_s102']
