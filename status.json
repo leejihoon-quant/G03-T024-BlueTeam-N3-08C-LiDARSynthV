@@ -1,0 +1,9 @@
+{
+  "worker_id": "NB4",
+  "state": "RUNNING",
+  "job_id": 2,
+  "exit_code": null,
+  "note": "NB4 Pack: E3 (Rain Only 35ep) -> E4 (VN Objects Only 35ep)",
+  "gpu": "NVIDIA L4, 0 %, 3 MiB, 23034 MiB",
+  "updated_at": "2026-12-02 11:31:41 UTC"
+}

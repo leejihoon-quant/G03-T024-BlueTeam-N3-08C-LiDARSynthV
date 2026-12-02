@@ -1,0 +1,13 @@
+=== [NB4] Starting Component Ablation Pack: E3 (Rain Only) -> E4 (VN Objects Only) ===
+
+================ [STAGE START: E3_s42 | mode=E3 | seed=42 | ep=35] ================
+[GATE WAIT] Waiting for NB1 Data Factory (Clear + Real Rain) (.wave2_data_ready.json)... elapsed=0s
+[GATE WAIT] Waiting for NB1 Data Factory (Clear + Real Rain) (.wave2_data_ready.json)... elapsed=30s
+[GATE WAIT] Waiting for NB1 Data Factory (Clear + Real Rain) (.wave2_data_ready.json)... elapsed=60s
+[GATE WAIT] Waiting for NB1 Data Factory (Clear + Real Rain) (.wave2_data_ready.json)... elapsed=90s
+[GATE WAIT] Waiting for NB1 Data Factory (Clear + Real Rain) (.wave2_data_ready.json)... elapsed=120s
+[GATE WAIT] Waiting for NB1 Data Factory (Clear + Real Rain) (.wave2_data_ready.json)... elapsed=150s
+[GATE WAIT] Waiting for NB1 Data Factory (Clear + Real Rain) (.wave2_data_ready.json)... elapsed=180s
+[GATE WAIT] Waiting for NB1 Data Factory (Clear + Real Rain) (.wave2_data_ready.json)... elapsed=210s
+[GATE WAIT] Waiting for NB1 Data Factory (Clear + Real Rain) (.wave2_data_ready.json)... elapsed=240s
+[GATE WAIT] Waiting for NB1 Data Factory (Clear + Real Rain) (.wave2_data_ready.json)... elapsed=270s
