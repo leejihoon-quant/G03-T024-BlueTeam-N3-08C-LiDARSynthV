@@ -45,7 +45,19 @@ from physics_engine import (
     simulate_tropical_rain,
 )
 
-DRIVE_ROOT = Path("/content/drive/MyDrive/LiDARSynthV")
+def resolve_drive_root() -> Path:
+    """Auto-discovers the real shared LiDARSynthV folder inside MyDrive (handles shortcuts/renames)."""
+    my_drive = Path("/content/drive/MyDrive")
+    if not my_drive.exists():
+        return Path("/content/drive/MyDrive/LiDARSynthV")
+    candidates = [my_drive / "LiDARSynthV"] + sorted(my_drive.glob("LiDARSynthV*"))
+    for cand in candidates:
+        if (cand / "subset_vn" / "splits.json").exists():
+            return cand
+    return my_drive / "LiDARSynthV"
+
+
+DRIVE_ROOT = resolve_drive_root()
 SUBSET_DIR = DRIVE_ROOT / "subset_vn"
 CALIB_DIR = DRIVE_ROOT / "calibration"
 CKPT_DIR = DRIVE_ROOT / "checkpoints"
@@ -72,10 +84,41 @@ def set_all_seeds(seed: int):
         torch.cuda.manual_seed_all(seed)
 
 
+def wait_for_data_ready(poll_sec: int = 30):
+    """Checks non-hidden splits.json (with test_rain > 0) across MyDrive/LiDARSynthV*."""
+    global DRIVE_ROOT, SUBSET_DIR, CALIB_DIR, CKPT_DIR, RESULTS_DIR, WEB_EXPORT_DIR
+    waited = 0
+    while True:
+        DRIVE_ROOT = resolve_drive_root()
+        SUBSET_DIR = DRIVE_ROOT / "subset_vn"
+        CALIB_DIR = DRIVE_ROOT / "calibration"
+        CKPT_DIR = DRIVE_ROOT / "checkpoints"
+        RESULTS_DIR = DRIVE_ROOT / "results"
+        WEB_EXPORT_DIR = DRIVE_ROOT / "web_exports" / "final_demo_scenes"
+
+        splits_file = SUBSET_DIR / "splits.json"
+        if splits_file.exists():
+            try:
+                sp = json.loads(splits_file.read_text(encoding="utf-8"))
+                if len(sp.get("test_rain", [])) > 0:
+                    print(f"[GATE OPEN] Found real dataset at {SUBSET_DIR} (test_rain={len(sp['test_rain'])})", flush=True)
+                    return
+            except Exception:
+                pass
+
+        if waited == 0:
+            my_d = Path("/content/drive/MyDrive")
+            listing = [p.name for p in my_d.iterdir()] if my_d.exists() else []
+            print(f"[DIAGNOSTIC] MyDrive contents: {listing}", flush=True)
+        print(f"[GATE WAIT] Waiting for {SUBSET_DIR}/splits.json (with test_rain)... elapsed={waited}s", flush=True)
+        time.sleep(poll_sec)
+        waited += poll_sec
+
+
 def wait_for_flag(flag_path: Path, label: str, poll_sec: int = 30):
     waited = 0
     while not flag_path.exists():
-        print(f"[GATE WAIT] Waiting for {label} ({flag_path.name})... elapsed={waited}s", flush=True)
+        print(f"[GATE WAIT] Waiting for {label} ({flag_path})... elapsed={waited}s", flush=True)
         time.sleep(poll_sec)
         waited += poll_sec
     print(f"[GATE OPEN] Ready: {label} ({flag_path})", flush=True)
@@ -323,8 +366,8 @@ def run_stage_experiment(
     print(f"\n================ [STAGE START: {run_tag} | mode={exp_mode} | seed={seed} | ep={epochs}] ================", flush=True)
     set_all_seeds(seed)
 
-    # IMPORTANT: Wait for shared Drive shortcut BEFORE creating any subdirectories so we never create a rogue empty folder!
-    wait_for_flag(SUBSET_DIR / ".wave2_data_ready.json", "NB1 Data Factory (Clear + Real Rain)")
+    # IMPORTANT: Auto-discover shared Drive shortcut & check non-hidden splits.json before mkdir!
+    wait_for_data_ready()
     CKPT_DIR.mkdir(parents=True, exist_ok=True)
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -335,7 +378,7 @@ def run_stage_experiment(
 
     weather_calib = {}
     if require_calib:
-        wait_for_flag(CALIB_DIR / ".calib_ready.json", "NB1 Stage 2 Physics Rain Calibration")
+        wait_for_flag(CALIB_DIR / "best_weather_params.json", "NB1 Stage 2 Physics Rain Calibration")
         weather_calib = json.loads((CALIB_DIR / "best_weather_params.json").read_text(encoding="utf-8"))
         print(f"[{run_tag}] Loaded calibrated weather params: {weather_calib}", flush=True)
 
