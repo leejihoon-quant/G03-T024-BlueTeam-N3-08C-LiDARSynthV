@@ -1,6 +1,6 @@
 {
-  "job_id": 2,
+  "job_id": 3,
   "action": "run",
   "script": "jobs/NB3/task.py",
-  "note": "Wave 1 NB3 (Job #2): Pure-PyTorch CenterPoint-Pillars E0 Baseline"
+  "note": "Wave 1 NB3 (Job #3): Zero-pip CenterPoint-Pillars E0 Baseline"
 }
