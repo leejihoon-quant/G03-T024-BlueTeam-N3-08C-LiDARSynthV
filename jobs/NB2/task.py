@@ -1,8 +1,7 @@
 """
-NB2 (Sequential GPU Pack) — Low Baselines: Stage 1 E0 (Clear) -> Stage 2 E2 (Random Noise)
-==========================================================================================
-Runs 2 full 35-epoch experiments sequentially (~2-3 hours total on L4/A100/T4).
-Auto-skips any stage whose metrics JSON already exists on Drive.
+Acc 2 — NB2 (Mega GPU Pack): E3 (Rain Only) -> E4 (VN Objects Only) -> E5 (Seed 102)
+====================================================================================
+Runs component ablations + 2nd seed of Hero E5 sequentially (~2-3h on L4/A100/T4).
 """
 
 import sys
@@ -14,23 +13,8 @@ sys.path.insert(0, str(REPO_ROOT / "python_pipeline"))
 from train_experiment import run_stage_experiment
 
 if __name__ == "__main__":
-    print("=== [NB2] Starting Sequential Baselines Pack: E0 (Clear) -> E2 (Random Noise) ===", flush=True)
-    run_stage_experiment(
-        exp_mode="E0",
-        run_tag="E0_s42",
-        seed=42,
-        epochs=35,
-        batch_size=16,
-        require_calib=False,
-        save_preds=True,   # Saved for NB6 Top-5 E5-vs-E0 Web 3D Showcase!
-    )
-    run_stage_experiment(
-        exp_mode="E2",
-        run_tag="E2_s42",
-        seed=42,
-        epochs=35,
-        batch_size=16,
-        require_calib=False,
-        save_preds=False,
-    )
-    print("=== [NB2] ALL STAGES (E0 + E2) COMPLETED! ===", flush=True)
+    print("=== [Acc 2 · NB2 MEGA] Ablation + E5 Seed 102 Pack: E3 -> E4 -> E5(s102) ===", flush=True)
+    run_stage_experiment(exp_mode="E3", run_tag="E3_s42", seed=42, epochs=35, batch_size=16, require_calib=True)
+    run_stage_experiment(exp_mode="E4", run_tag="E4_s42", seed=42, epochs=35, batch_size=16, require_calib=False)
+    run_stage_experiment(exp_mode="E5", run_tag="E5_s102", seed=102, epochs=40, batch_size=16, require_calib=True, save_preds=True)
+    print("=== [Acc 2 · NB2 MEGA] ALL 3 STAGES (E3, E4, E5_s102) COMPLETED! ===", flush=True)
