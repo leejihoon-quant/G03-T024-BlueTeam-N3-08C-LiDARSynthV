@@ -1,0 +1,9 @@
+{
+  "worker_id": "NB5",
+  "state": "RUNNING",
+  "job_id": 2,
+  "exit_code": null,
+  "note": "NB5 Hero: E5 Full LiDARSynthV x2 seeds (42, 102, 40ep)",
+  "gpu": "Tesla T4, 0 %, 3 MiB, 15360 MiB",
+  "updated_at": "2026-12-02 11:21:07 UTC"
+}
