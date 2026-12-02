@@ -1,23 +1,15 @@
 """
-NB2 (Wave 1) — Physics Calibration & Sim-to-Real Quality Audit + Web 3D Export
-==============================================================================
-Compares REAL Singapore Rain/Night LiDAR scans against our physics_engine.py simulations
-across a parameter grid, minimizing Jensen-Shannon (JS) Divergence on:
-  1. Intensity distribution histogram
-  2. Point-count decay by range bins (0-10m, 10-20m, 20-35m, 35-55m)
-Also benchmarks against naive random noise (E2) to prove physics simulation is closer to reality!
-
-Outputs in /content/drive/MyDrive/LiDARSynthV/calibration/:
-  - best_weather_params.json    (locked optimal physics params for Wave 2 NB5 & NB6)
-  - calibration_grid_report.json (full comparison table: E2 Random vs Physics Grid)
-  - web_3d_real_singapore/      (4 calibrated real Singapore scenes ready for Web 3D MVP)
+NB2 (Wave 1.5) — Full Real-Rain Physics Calibration (alpha_scale & backscatter_scale)
+=====================================================================================
+Waits for NB1 `.wave2_data_ready.json`, then calibrates `alpha_scale`, `backscatter_scale`,
+and `wet_road_level` against REAL Singapore Rain scenes (`val_rain`), minimizing combined
+JS-Divergence (Intensity + Range) and proving physics beats E2 random noise!
+Writes `calibration/.calib_ready.json` to automatically unlock NB5 (E3) and NB6 (E5)!
 """
 
 import json
-import math
-import os
-import subprocess
 import sys
+import time
 from pathlib import Path
 
 import numpy as np
@@ -26,17 +18,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "python_pipeline"))
 
 DRIVE_ROOT = Path("/content/drive/MyDrive/LiDARSynthV")
+SUBSET_DIR = DRIVE_ROOT / "subset_vn"
 CALIB_DIR = DRIVE_ROOT / "calibration"
-DATA_MINI_DIR = Path("/content/data/nuscenes")
-CACHE_MINI_TGZ = DRIVE_ROOT / "datasets" / "v1.0-mini.tgz"
-NUSCENES_MINI_URL = "https://d36yt3mvayqw5m.cloudfront.net/public/v1.0/v1.0-mini.tgz"
-
-
-def sh(cmd: str):
-    print(f"$ {cmd}", flush=True)
-    res = subprocess.run(cmd, shell=True)
-    if res.returncode != 0:
-        raise RuntimeError(f"Command failed ({res.returncode}): {cmd}")
 
 
 def js_divergence(p: np.ndarray, q: np.ndarray) -> float:
@@ -48,128 +31,113 @@ def js_divergence(p: np.ndarray, q: np.ndarray) -> float:
     return float(0.5 * np.sum(p * np.log(p / m)) + 0.5 * np.sum(q * np.log(q / m)))
 
 
-def extract_lidar_stats(points_list):
-    all_int = np.concatenate([p[:, 3] for p in points_list])
-    all_rng = np.concatenate([np.linalg.norm(p[:, :3], axis=1) for p in points_list])
-    int_hist, _ = np.histogram(all_int, bins=25, range=(0.0, 1.0), density=False)
-    rng_hist, _ = np.histogram(all_rng, bins=[0, 10, 20, 35, 55, 80], density=False)
-    return int_hist, rng_hist, float(np.mean([len(p) for p in points_list]))
+def extract_stats(scans):
+    all_int = np.concatenate([p[:, 3] for p in scans])
+    all_rng = np.concatenate([np.linalg.norm(p[:, :3], axis=1) for p in scans])
+    int_h, _ = np.histogram(all_int, bins=25, range=(0.0, 1.0))
+    rng_h, _ = np.histogram(all_rng, bins=[0, 10, 20, 35, 55, 80])
+    return int_h, rng_h, float(np.mean([len(p) for p in scans]))
 
 
-def naive_random_noise_e2(pts: np.ndarray, drop_ratio: float = 0.35, n_noise: int = 400, seed: int = 42) -> np.ndarray:
-    """E2 baseline: simple random point drop + uniform random noise points (no physics)."""
+def naive_e2(pts: np.ndarray, seed: int) -> np.ndarray:
     rng = np.random.default_rng(seed)
-    keep = rng.random(len(pts)) > drop_ratio
-    sub = pts[keep].copy()
+    sub = pts[rng.random(len(pts)) > 0.30].copy()
     noise = np.column_stack([
-        rng.uniform(-25, 25, n_noise),
-        rng.uniform(-25, 25, n_noise),
-        rng.uniform(-1.5, 2.5, n_noise),
-        rng.uniform(0.05, 0.4, n_noise),
+        rng.uniform(-25, 25, 350),
+        rng.uniform(-25, 25, 350),
+        rng.uniform(-1.5, 2.5, 350),
+        rng.uniform(0.05, 0.4, 350),
     ]).astype(np.float32)
     return np.vstack([sub, noise])
 
 
 def main():
-    print("=== [LiDARSynthV · NB2] Physics Calibration & Sim-to-Real Audit (Zero-Pip FastLoader) ===", flush=True)
+    print("=== [LiDARSynthV · NB2] Waiting for NB1 Real-Rain Dataset ===", flush=True)
     CALIB_DIR.mkdir(parents=True, exist_ok=True)
-    DATA_MINI_DIR.mkdir(parents=True, exist_ok=True)
-
-    # Use cached v1.0-mini from Drive (instant!) or download if missing
-    if not (DATA_MINI_DIR / "v1.0-mini").exists():
-        if CACHE_MINI_TGZ.exists() and CACHE_MINI_TGZ.stat().st_size > 1_000_000_000:
-            sh(f"tar -xzf '{CACHE_MINI_TGZ}' -C '{DATA_MINI_DIR}'")
-        else:
-            tmp = Path("/content/v1.0-mini.tgz")
-            sh(f"wget -q --show-progress '{NUSCENES_MINI_URL}' -O '{tmp}'")
-            sh(f"tar -xzf '{tmp}' -C '{DATA_MINI_DIR}'")
+    flag = SUBSET_DIR / ".wave2_data_ready.json"
+    waited = 0
+    while not flag.exists():
+        print(f"[NB2 WAIT] Waiting for NB1 (.wave2_data_ready.json)... elapsed={waited}s", flush=True)
+        time.sleep(30)
+        waited += 30
 
     from fast_nuscenes import FastNuScenes
     from physics_engine import WeatherParams, simulate_tropical_rain
 
-    nusc = FastNuScenes(DATA_MINI_DIR, version="v1.0-mini")
+    nusc = FastNuScenes(SUBSET_DIR, version="v1.0-trainval")
+    splits = json.loads((SUBSET_DIR / "splits.json").read_text(encoding="utf-8"))
 
-    clear_scans = []
-    real_rain_scans = []
-    for sc in nusc.scenes:
-        loc = nusc.get_scene_location(sc).lower()
-        desc = sc["description"].lower()
-        if "singapore" not in loc:
-            continue
-        is_rain = ("rain" in desc) or ("wet" in desc)
-        tok = sc["first_sample_token"]
-        count = 0
-        while tok and count < 12:
-            res = nusc.load_lidar_and_boxes(tok, {})
-            if res is not None:
-                pts, _ = res
-                if is_rain:
-                    real_rain_scans.append(pts)
-                else:
-                    clear_scans.append(pts)
-            tok = nusc.samples[tok]["next"]
-            count += 1
+    def sample_scans(scene_list, limit=30):
+        scans = []
+        wanted = {s["token"] for s in scene_list}
+        for sc in nusc.scenes:
+            if sc["token"] not in wanted:
+                continue
+            tok = sc["first_sample_token"]
+            taken = 0
+            while tok and taken < 4 and len(scans) < limit:
+                res = nusc.load_lidar_and_boxes(tok, {})
+                if res is not None:
+                    scans.append(res[0])
+                    taken += 1
+                tok = nusc.samples[tok]["next"]
+        return scans
 
-    print(f"[NB2] Loaded Singapore scans -> Clear: {len(clear_scans)} | Real Rain/Wet: {len(real_rain_scans)}", flush=True)
-    real_int_h, real_rng_h, real_avg_pts = extract_lidar_stats(real_rain_scans)
+    clear_scans = sample_scans(splits["train_clear"], limit=30)
+    rain_scans = sample_scans(splits["val_rain"], limit=30)
+    print(f"[NB2] Loaded {len(clear_scans)} clear scans vs {len(rain_scans)} REAL val_rain scans", flush=True)
 
-    # Baseline E2 (Naive random noise)
-    e2_scans = [naive_random_noise_e2(p, drop_ratio=0.35, n_noise=450, seed=i) for i, p in enumerate(clear_scans[:12])]
-    e2_int_h, e2_rng_h, e2_avg_pts = extract_lidar_stats(e2_scans)
-    e2_js_int = js_divergence(real_int_h, e2_int_h)
-    e2_js_rng = js_divergence(real_rng_h, e2_rng_h)
-    e2_score = 0.6 * e2_js_int + 0.4 * e2_js_rng
-    print(f"[NB2] Baseline E2 (Random Noise) -> JS_int={e2_js_int:.4f} | JS_rng={e2_js_rng:.4f} | Combined={e2_score:.4f}", flush=True)
+    real_int_h, real_rng_h, real_avg = extract_stats(rain_scans)
+    e2_scans = [naive_e2(p, i) for i, p in enumerate(clear_scans)]
+    e2_int_h, e2_rng_h, _ = extract_stats(e2_scans)
+    e2_comb = 0.6 * js_divergence(real_int_h, e2_int_h) + 0.4 * js_divergence(real_rng_h, e2_rng_h)
+    print(f"[NB2] E2 Random Noise Baseline -> Combined JS = {e2_comb:.5f}", flush=True)
 
-    # Grid search over Physics Rain & Wetness parameters
-    results = []
     best_cfg = None
     best_score = 1e9
+    grid = []
+    for alpha_s in [0.15, 0.25, 0.40, 0.60, 0.85]:
+        for bs_s in [0.15, 0.35, 0.60]:
+            for wet in [0.55, 0.80]:
+                sim_scans = []
+                for idx, p in enumerate(clear_scans):
+                    wp = WeatherParams(
+                        rain_rate_mm_h=30.0,
+                        wet_road_level=wet,
+                        enable_spray=False,
+                        alpha_scale=alpha_s,
+                        backscatter_scale=bs_s,
+                        seed=500 + idx,
+                    )
+                    sp, _ = simulate_tropical_rain(p, [], None, wp)
+                    sim_scans.append(sp)
+                si, sr, avg_p = extract_stats(sim_scans)
+                ji = js_divergence(real_int_h, si)
+                jr = js_divergence(real_rng_h, sr)
+                comb = 0.6 * ji + 0.4 * jr
+                row = {
+                    "alpha_scale": alpha_s,
+                    "backscatter_scale": bs_s,
+                    "wet_road_level": wet,
+                    "js_intensity": round(ji, 5),
+                    "js_range": round(jr, 5),
+                    "combined_js": round(comb, 5),
+                    "avg_points": round(avg_p, 1),
+                }
+                grid.append(row)
+                if comb < best_score:
+                    best_score = comb
+                    best_cfg = row
 
-    for rain_mm in [10.0, 20.0, 30.0, 40.0, 50.0]:
-        for wet_lvl in [0.35, 0.60, 0.80, 0.95]:
-            sim_scans = []
-            for idx, p in enumerate(clear_scans[:12]):
-                wp = WeatherParams(rain_rate_mm_h=rain_mm, wet_road_level=wet_lvl, enable_spray=False, seed=1000 + idx)
-                sp, _ = simulate_tropical_rain(p, [], None, wp)
-                sim_scans.append(sp)
-            s_int_h, s_rng_h, s_avg_pts = extract_lidar_stats(sim_scans)
-            js_i = js_divergence(real_int_h, s_int_h)
-            js_r = js_divergence(real_rng_h, s_rng_h)
-            combined = 0.6 * js_i + 0.4 * js_r
-            row = {
-                "rain_rate_mm_h": rain_mm,
-                "wet_road_level": wet_lvl,
-                "js_intensity": round(js_i, 5),
-                "js_range": round(js_r, 5),
-                "combined_js": round(combined, 5),
-                "avg_points": round(s_avg_pts, 1),
-            }
-            results.append(row)
-            if combined < best_score:
-                best_score = combined
-                best_cfg = row
-            print(f"  Grid rain={rain_mm:4.1f} wet={wet_lvl:.2f} -> JS_int={js_i:.4f} | JS_rng={js_r:.4f} | Comb={combined:.4f}", flush=True)
-
-    report = {
-        "real_rain_avg_points": round(real_avg_pts, 1),
-        "e2_random_noise": {
-            "js_intensity": round(e2_js_int, 5),
-            "js_range": round(e2_js_rng, 5),
-            "combined_js": round(e2_score, 5),
-            "avg_points": round(e2_avg_pts, 1),
-        },
-        "best_physics_config": best_cfg,
-        "improvement_vs_e2_pct": round((1.0 - best_score / max(1e-9, e2_score)) * 100.0, 2),
-        "grid_results": sorted(results, key=lambda r: r["combined_js"]),
-    }
-    (CALIB_DIR / "calibration_grid_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    imp = round((1.0 - best_score / max(1e-9, e2_comb)) * 100.0, 2)
     (CALIB_DIR / "best_weather_params.json").write_text(json.dumps(best_cfg, indent=2), encoding="utf-8")
-
-    print("\n=== [NB2 CALIBRATION WINNER] ===", flush=True)
-    print(f"  Best Physics Params : {best_cfg}", flush=True)
-    print(f"  Closer to Real Rain than E2 Random Noise by: {report['improvement_vs_e2_pct']}%!", flush=True)
-    print("=== [LiDARSynthV · NB2] COMPLETED SUCCESSFULLY! ===", flush=True)
+    (CALIB_DIR / "wave2_calibration_report.json").write_text(
+        json.dumps({"real_avg_pts": round(real_avg, 1), "e2_combined_js": round(e2_comb, 5), "best": best_cfg, "improvement_vs_e2_pct": imp, "top5": sorted(grid, key=lambda x: x["combined_js"])[:5]}, indent=2),
+        encoding="utf-8",
+    )
+    (CALIB_DIR / ".calib_ready.json").write_text(json.dumps(best_cfg, indent=2), encoding="utf-8")
+    print(f"[NB2 WINNER] {best_cfg} | Improvement vs E2: {imp}%", flush=True)
+    print("=== [LiDARSynthV · NB2] COMPLETED — NB5 & NB6 UNLOCKED! ===", flush=True)
 
 
 if __name__ == "__main__":
