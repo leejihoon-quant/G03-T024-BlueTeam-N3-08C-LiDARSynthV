@@ -49,12 +49,15 @@ def run_cmd(cmd, cwd=None, check=False):
 
 
 def get_gpu_info() -> str:
-    res = run_cmd([
-        "nvidia-smi",
-        "--query-gpu=name,utilization.gpu,memory.used,memory.total",
-        "--format=csv,noheader",
-    ])
-    return res.stdout.strip() if res.returncode == 0 else "CPU / No GPU"
+    try:
+        res = run_cmd([
+            "nvidia-smi",
+            "--query-gpu=name,utilization.gpu,memory.used,memory.total",
+            "--format=csv,noheader",
+        ])
+        return res.stdout.strip() if res.returncode == 0 else "CPU Only (No GPU)"
+    except FileNotFoundError:
+        return "CPU Only (No GPU)"
 
 
 def init_repos():
