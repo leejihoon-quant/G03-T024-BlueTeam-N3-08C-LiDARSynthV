@@ -367,14 +367,26 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
     };
 
     const allGT = [...gtBoxes, ...extraBoxes];
-    if (detectorView === 'gt') {
+    if (detectorView === 'none') {
+      return;
+    } else if (detectorView === 'gt') {
       allGT.forEach((b) => addBoxMesh(b, 'gt'));
     } else if (detectorView === 'e0') {
       predE0.forEach((b) => addBoxMesh(b, b.false_positive ? 'fp' : 'e0'));
+    } else if (detectorView === 'e0_missed') {
+      // Split-screen Left Pane: show E0's detected boxes in Violet + objects missed by E0 (caught by E5_v2) in Crimson Red
+      predE0.forEach((b) => addBoxMesh(b, b.false_positive ? 'fp' : 'e0'));
+      const isMatchedByE0 = (b: Box3D) =>
+        predE0.some((p) => p.class === b.class && Math.hypot(p.cx - b.cx, p.cy - b.cy) <= 2.2);
+      predE5.forEach((b) => {
+        if (!isMatchedByE0(b)) {
+          addBoxMesh(b, 'missed');
+        }
+      });
     } else if (detectorView === 'e5') {
       [...predE5, ...extraBoxes].forEach((b) => addBoxMesh(b, 'e5'));
     } else {
-      // Compare Mode: match E0 detections against E5/GT by 2.0m center distance -> highlight E0 misses in Crimson Red!
+      // Compare Mode: match E0 detections against E5/GT by 2.2m center distance -> highlight E0 misses in Crimson Red!
       const isMatchedByE0 = (b: Box3D) =>
         predE0.some((p) => p.class === b.class && Math.hypot(p.cx - b.cx, p.cy - b.cy) <= 2.2);
 

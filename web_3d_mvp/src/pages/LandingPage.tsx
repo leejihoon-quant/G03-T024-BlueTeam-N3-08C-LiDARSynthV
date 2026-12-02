@@ -35,22 +35,33 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
+  const scrollToSection = (id: string) => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
   const e5Row = REAL_BENCHMARK_ROWS.find((r) => r.id === 'E5_v2')!;
 
   return (
     <div className="min-h-screen bg-white text-[#0A092F] font-editorial selection:bg-[#00E0FF]/25 selection:text-[#0A092F]">
-      {/* Fixed Wayve-style Navigation Bar: Transparent over Hero -> Frosted White on Scroll */}
+      {/* Fixed Wayve-style Navigation Bar: Dark Glass over Hero -> Crisp Frosted White on Scroll */}
       <header
-        className={`fixed top-0 inset-x-0 z-50 h-16 transition-all duration-300 ${
+        className={`fixed top-0 inset-x-0 z-50 h-16 transition-colors duration-150 ${
           scrolled
-            ? 'bg-white/85 backdrop-blur-[30px] border-b border-slate-200/80 text-[#0A092F]'
-            : 'bg-transparent text-white'
+            ? 'bg-white/95 backdrop-blur-xl border-b border-slate-200 shadow-xs'
+            : 'bg-black/35 backdrop-blur-md border-b border-white/10'
         }`}
       >
         <div className="max-w-7xl mx-auto h-full px-6 flex items-center justify-between">
-          <a href="#top" className="flex items-center gap-2.5 group">
+          <button
+            type="button"
+            onClick={() => scrollToSection('top')}
+            className="flex items-center gap-2.5 group cursor-pointer"
+          >
             <div
-              className={`w-8 h-8 rounded-full flex items-center justify-center font-display font-bold text-sm border transition-colors ${
+              className={`w-8 h-8 rounded-full flex items-center justify-center font-display font-bold text-sm border ${
                 scrolled
                   ? 'bg-[#0A092F] text-[#00E0FF] border-[#0A092F]'
                   : 'bg-white/10 text-[#00E0FF] border-white/25'
@@ -58,40 +69,41 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             >
               V
             </div>
-            <span className="font-display font-semibold text-lg tracking-[-0.04em]">
+            <span
+              className={`font-display font-semibold text-lg tracking-[-0.04em] ${
+                scrolled ? 'text-[#0A092F]' : 'text-white'
+              }`}
+            >
               LiDARSynth<span className="text-[#00E0FF]">V</span>
             </span>
-          </a>
+          </button>
 
           <nav className="hidden md:flex items-center gap-8 text-sm font-medium">
-            <a
-              href="#vision"
-              className={`transition-colors ${
-                scrolled ? 'text-[#535353] hover:text-[#0A092F]' : 'text-white/80 hover:text-white'
-              }`}
-            >
-              Vision
-            </a>
-            <a
-              href="#physics"
-              className={`transition-colors ${
-                scrolled ? 'text-[#535353] hover:text-[#0A092F]' : 'text-white/80 hover:text-white'
-              }`}
-            >
-              Physics Engine
-            </a>
-            <a
-              href="#benchmarks"
-              className={`transition-colors ${
-                scrolled ? 'text-[#535353] hover:text-[#0A092F]' : 'text-white/80 hover:text-white'
-              }`}
-            >
-              True-Rain Benchmarks
-            </a>
+            {[
+              { id: 'vision', label: 'Vision' },
+              { id: 'physics', label: 'Physics Engine' },
+              { id: 'benchmarks', label: 'True-Rain Benchmarks' },
+            ].map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => scrollToSection(item.id)}
+                className={`cursor-pointer ${
+                  scrolled
+                    ? 'text-[#0A092F]/80 hover:text-[#0A092F]'
+                    : 'text-white/85 hover:text-white'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
             <button
+              type="button"
               onClick={onOpenVideo}
-              className={`transition-colors cursor-pointer ${
-                scrolled ? 'text-[#535353] hover:text-[#0A092F]' : 'text-white/80 hover:text-white'
+              className={`cursor-pointer ${
+                scrolled
+                  ? 'text-[#0A092F]/80 hover:text-[#0A092F]'
+                  : 'text-white/85 hover:text-white'
               }`}
             >
               Launch Film
@@ -99,6 +111,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </nav>
 
           <button
+            type="button"
             onClick={() => onOpenStudio('split')}
             className={`wayve-pill px-5 py-2 rounded-[1.5em] text-sm font-semibold flex items-center gap-2 cursor-pointer border ${
               scrolled
@@ -122,12 +135,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <LaunchVideoPlayer embedded />
         </div>
 
-        {/* Subtle bottom-left scrim for crisp editorial legibility */}
+        {/* Dual editorial scrim: bottom + left vignette for razor-sharp typography over live 3D LiDAR */}
         <div
           className="absolute inset-0 pointer-events-none"
           style={{
             background:
-              'linear-gradient(180deg, rgba(0,0,0,0.42) 0%, rgba(0,0,0,0.12) 45%, rgba(0,0,0,0.88) 100%)',
+              'linear-gradient(90deg, rgba(0,0,0,0.84) 0%, rgba(0,0,0,0.52) 48%, rgba(0,0,0,0.12) 100%), linear-gradient(180deg, rgba(0,0,0,0.35) 0%, rgba(0,0,0,0.10) 45%, rgba(0,0,0,0.90) 100%)',
           }}
         />
 

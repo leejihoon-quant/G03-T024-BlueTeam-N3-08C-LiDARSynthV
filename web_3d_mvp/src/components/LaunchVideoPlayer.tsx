@@ -122,11 +122,11 @@ export const LaunchVideoPlayer: React.FC<LaunchVideoPlayerProps> = ({
           predE5={manifest?.pred_e5 ?? []}
           extraBoxes={[]}
           colorMode={act === 2 ? 'cinema' : 'physics'}
-          detectorView={act === 4 ? 'compare' : 'gt'}
+          detectorView={embedded ? 'none' : act === 4 ? 'compare' : 'gt'}
           cameraPreset={act === 2 ? 'flythrough' : 'orbit'}
-          pointSize={act === 2 ? 0.16 : 0.14}
+          pointSize={embedded ? 0.14 : act === 2 ? 0.16 : 0.14}
           liveRainMmH={liveRain}
-          showEgoCar={act !== 2}
+          showEgoCar={!embedded && act !== 2}
         />
       </div>
 
