@@ -175,9 +175,12 @@ def naive_random_noise_e2(pts: np.ndarray, rng: np.random.Generator) -> np.ndarr
 
 
 class VNObjectBank:
+    """Eagerly loads all 1,500 real LiDAR objects into RAM dict (100% fork-safe for DataLoader workers)."""
+
     def __init__(self, npz_path: Path, meta_path: Path):
-        self.npz = np.load(npz_path)
         self.meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        with np.load(npz_path) as npz:
+            self.arrays = {k: npz[k].copy() for k in npz.files}
 
     def sample_objects_for_scene(
         self,
@@ -193,7 +196,7 @@ class VNObjectBank:
             for _ in range(count):
                 idx = int(rng.integers(0, len(cls_list)))
                 m = cls_list[idx]
-                local_pts = self.npz[f"{cls_name}_{idx}"].copy()
+                local_pts = self.arrays[f"{cls_name}_{idx}"].copy()
 
                 target_r = float(np.clip(m["orig_range"] * rng.uniform(0.85, 1.15), 5.0, 36.0))
                 az = float(rng.uniform(-0.85, 0.85))
