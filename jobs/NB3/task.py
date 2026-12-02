@@ -1,63 +1,132 @@
 """
-NB3 (Wave 1) — OpenPCDet Environment Builder & E0 Clear-Baseline Verification
-=============================================================================
-1. Probes exact PyTorch / CUDA / GPU specs on Colab L4/A100/T4.
-2. Installs matching `spconv` + compiles `OpenPCDet` (caches build artifacts info in Drive).
-3. Verifies OpenPCDet PointPillars forward/backward pass + nuScenes dataset info generation
-   on `v1.0-mini` (already cached in Drive) so Wave 2 (NB4 E1, NB5 E3, NB6 E5) runs smoothly
-   with ZERO environment bugs!
+NB3 (Wave 1 — Job #2) — Pure-PyTorch CenterPoint-Pillars E0 Baseline Smoke & Benchmark
+======================================================================================
+Replaces legacy OpenPCDet/spconv (incompatible with Colab Python 3.13) with our clean
+Pure-PyTorch CenterPoint-Pillars detector (`centerpoint_pillars.py`).
+
+1. Verifies GPU (T4/L4/A100) and PyTorch 2.x speed.
+2. Loads `v1.0-mini` (cached in Drive) -> splits Clear scenes (Train) vs Real Singapore Rain/Night (Test).
+3. Trains E0 (Clear-only CenterPoint-Pillars) for 25 epochs (~2-3 mins on GPU) and evaluates
+   AP on Clear vs Real Rain/Night -> immediately validates the entire training & AP pipeline!
+4. Saves E0 checkpoint + metrics to /content/drive/MyDrive/LiDARSynthV/checkpoints/e0_mini.pth.
 """
 
 import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
+import numpy as np
+import torch
+from torch.utils.data import DataLoader, Dataset
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO_ROOT / "python_pipeline"))
+
 DRIVE_ROOT = Path("/content/drive/MyDrive/LiDARSynthV")
-ENV_DIR = DRIVE_ROOT / "env_cache"
+CKPT_DIR = DRIVE_ROOT / "checkpoints"
 DATA_MINI_DIR = Path("/content/data/nuscenes")
 CACHE_MINI_TGZ = DRIVE_ROOT / "datasets" / "v1.0-mini.tgz"
 NUSCENES_MINI_URL = "https://d36yt3mvayqw5m.cloudfront.net/public/v1.0/v1.0-mini.tgz"
 
+VN_CLASS_MAP = {
+    "vehicle.car": "car",
+    "vehicle.motorcycle": "motorbike",
+    "vehicle.bicycle": "motorbike",
+    "human.pedestrian.adult": "pedestrian",
+    "human.pedestrian.child": "pedestrian",
+    "human.pedestrian.construction_worker": "pedestrian",
+    "vehicle.truck": "car",
+    "vehicle.bus.rigid": "car",
+}
 
-def sh(cmd: str, check: bool = True):
+
+def sh(cmd: str):
     print(f"$ {cmd}", flush=True)
     res = subprocess.run(cmd, shell=True)
-    if check and res.returncode != 0:
+    if res.returncode != 0:
         raise RuntimeError(f"Command failed ({res.returncode}): {cmd}")
-    return res.returncode
+
+
+class NuScenesMiniPillarDataset(Dataset):
+    def __init__(self, samples_data):
+        self.samples_data = samples_data
+
+    def __len__(self):
+        return len(self.samples_data)
+
+    def __getitem__(self, idx):
+        from centerpoint_pillars import voxelize_pillars_numpy, build_centerpoint_targets
+
+        pts, boxes = self.samples_data[idx]
+        bev = voxelize_pillars_numpy(pts)
+        hm, reg, mask = build_centerpoint_targets(boxes)
+        return (
+            torch.from_numpy(bev),
+            torch.from_numpy(hm),
+            torch.from_numpy(reg),
+            torch.from_numpy(mask),
+        )
+
+
+def load_scenes_samples(nusc, dataroot: Path, scenes):
+    from pyquaternion import Quaternion
+
+    out = []
+    for sc in scenes:
+        tok = sc["first_sample_token"]
+        while tok:
+            sample = nusc.get("sample", tok)
+            sd = nusc.get("sample_data", sample["data"]["LIDAR_TOP"])
+            lp = dataroot / sd["filename"]
+            if lp.exists():
+                raw = np.fromfile(lp, dtype=np.float32).reshape(-1, 5)
+                pts = raw[:, :4].copy()
+                pts[:, 3] = np.clip(pts[:, 3] / 255.0, 0.0, 1.0)
+                cs = nusc.get("calibrated_sensor", sd["calibrated_sensor_token"])
+                ego = nusc.get("ego_pose", sd["ego_pose_token"])
+                boxes = []
+                for ann_tok in sample["anns"]:
+                    ann = nusc.get("sample_annotation", ann_tok)
+                    vn_cls = VN_CLASS_MAP.get(ann["category_name"])
+                    if vn_cls is None:
+                        continue
+                    center = np.array(ann["translation"]) - np.array(ego["translation"])
+                    center = Quaternion(ego["rotation"]).inverse.rotate(center)
+                    center = center - np.array(cs["translation"])
+                    center = Quaternion(cs["rotation"]).inverse.rotate(center)
+                    if abs(center[0]) > 47.0 or abs(center[1]) > 47.0:
+                        continue
+                    w, l, h = ann["size"]
+                    rot = Quaternion(cs["rotation"]).inverse * Quaternion(ego["rotation"]).inverse * Quaternion(ann["rotation"])
+                    boxes.append({
+                        "id": ann_tok[:8],
+                        "class": vn_cls,
+                        "cx": float(center[0]),
+                        "cy": float(center[1]),
+                        "cz": float(center[2]),
+                        "dx": float(l),
+                        "dy": float(w),
+                        "dz": float(h),
+                        "yaw": float(rot.yaw_pitch_roll[0]),
+                    })
+                out.append((pts, boxes))
+            tok = sample["next"]
+    return out
 
 
 def main():
-    print("=== [LiDARSynthV · NB3] OpenPCDet Setup & E0 Smoke Verification ===", flush=True)
-    ENV_DIR.mkdir(parents=True, exist_ok=True)
+    print("=== [LiDARSynthV · NB3] Pure-PyTorch CenterPoint-Pillars E0 Baseline ===", flush=True)
+    sh("pip install -q nuscenes-devkit pyquaternion")
+    CKPT_DIR.mkdir(parents=True, exist_ok=True)
     DATA_MINI_DIR.mkdir(parents=True, exist_ok=True)
 
-    import torch
-    cuda_ver = torch.version.cuda or "12.1"
-    gpu_name = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU"
-    print(f"[NB3] PyTorch={torch.__version__} | CUDA={cuda_ver} | GPU={gpu_name}", flush=True)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    gpu_name = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU (WARNING: Switch NB3 to GPU!)"
+    print(f"[NB3] PyTorch={torch.__version__} | Device={device} | GPU={gpu_name}", flush=True)
 
-    # Pick matching spconv wheel for Colab's CUDA version
-    spconv_pkg = "spconv-cu120"
-    if cuda_ver.startswith("12.4") or cuda_ver.startswith("12.6") or cuda_ver.startswith("12.8"):
-        spconv_pkg = "spconv-cu121"
-    elif cuda_ver.startswith("11.8"):
-        spconv_pkg = "spconv-cu118"
-
-    sh(f"pip install -q {spconv_pkg} nuscenes-devkit pyquaternion easydict tensorboardX kornia av2 scikit-image SharedArray")
-
-    # Clone & compile OpenPCDet
-    pcdet_dir = Path("/content/OpenPCDet")
-    if not pcdet_dir.exists():
-        sh("git clone --depth 1 https://github.com/open-mmlab/OpenPCDet.git /content/OpenPCDet")
-    sh("cd /content/OpenPCDet && python setup.py develop")
-
-    # Verify pcdet imports cleanly
-    sh("python -c 'import pcdet; from pcdet.models import build_network; print(\"OpenPCDet imported cleanly!\")'")
-
-    # Prepare nuScenes-mini for immediate OpenPCDet info generation test
     if not (DATA_MINI_DIR / "v1.0-mini").exists():
         if CACHE_MINI_TGZ.exists() and CACHE_MINI_TGZ.stat().st_size > 1_000_000_000:
             sh(f"tar -xzf '{CACHE_MINI_TGZ}' -C '{DATA_MINI_DIR}'")
@@ -66,29 +135,75 @@ def main():
             sh(f"wget -q --show-progress '{NUSCENES_MINI_URL}' -O '{tmp}'")
             sh(f"tar -xzf '{tmp}' -C '{DATA_MINI_DIR}'")
 
-    # Link into OpenPCDet/data/nuscenes/v1.0-mini and generate OpenPCDet info .pkl
-    link_parent = pcdet_dir / "data" / "nuscenes" / "v1.0-mini"
-    link_parent.parent.mkdir(parents=True, exist_ok=True)
-    if not link_parent.exists():
-        os.symlink(str(DATA_MINI_DIR), str(link_parent))
-
-    sh(
-        "cd /content/OpenPCDet && python -m pcdet.datasets.nuscenes.nuscenes_dataset "
-        "--func create_nuscenes_infos "
-        "--cfg_file tools/cfgs/dataset_configs/nuscenes_dataset.yaml "
-        "--version v1.0-mini"
+    from nuscenes.nuscenes import NuScenes
+    from centerpoint_pillars import (
+        CenterPointPillars,
+        centerpoint_loss,
+        decode_predictions,
+        evaluate_center_distance_ap,
+        voxelize_pillars_numpy,
     )
 
-    env_report = {
-        "torch": torch.__version__,
-        "cuda": cuda_ver,
-        "gpu": gpu_name,
-        "spconv_pkg": spconv_pkg,
-        "openpcdet_compiled": True,
-        "nuscenes_mini_infos_ready": True,
+    nusc = NuScenes(version="v1.0-mini", dataroot=str(DATA_MINI_DIR), verbose=False)
+    train_clear_scenes = []
+    test_rain_night_scenes = []
+    for sc in nusc.scene:
+        desc = sc["description"].lower()
+        if "rain" in desc or "night" in desc:
+            test_rain_night_scenes.append(sc)
+        else:
+            train_clear_scenes.append(sc)
+
+    train_data = load_scenes_samples(nusc, DATA_MINI_DIR, train_clear_scenes)
+    test_data = load_scenes_samples(nusc, DATA_MINI_DIR, test_rain_night_scenes)
+    print(f"[NB3] Loaded frames -> Train Clear: {len(train_data)} | Test Rain/Night: {len(test_data)}", flush=True)
+
+    train_loader = DataLoader(NuScenesMiniPillarDataset(train_data), batch_size=8, shuffle=True, num_workers=2)
+    model = CenterPointPillars().to(device)
+    opt = torch.optim.AdamW(model.parameters(), lr=1.5e-3, weight_decay=1e-4)
+    epochs = 25 if torch.cuda.is_available() else 5
+
+    t0 = time.time()
+    for ep in range(1, epochs + 1):
+        model.train()
+        tot_loss = 0.0
+        for bev, hm, reg, mask in train_loader:
+            bev, hm, reg, mask = bev.to(device), hm.to(device), reg.to(device), mask.to(device)
+            opt.zero_grad()
+            hm_out, reg_out = model(bev)
+            loss, _, _ = centerpoint_loss(hm_out, reg_out, hm, reg, mask)
+            loss.backward()
+            opt.step()
+            tot_loss += float(loss.item())
+        if ep % 5 == 0 or ep == 1 or ep == epochs:
+            print(f"  [E0] Epoch {ep:02d}/{epochs} | Loss={tot_loss/len(train_loader):.4f} | Elapsed={time.time()-t0:.1f}s", flush=True)
+
+    # Evaluate on Train-Clear subset & Held-out Rain/Night Singapore scenes
+    model.eval()
+    def eval_split(split_data):
+        preds_all, gts_all = [], []
+        for pts, boxes in split_data:
+            bev = torch.from_numpy(voxelize_pillars_numpy(pts)).unsqueeze(0).to(device)
+            with torch.no_grad():
+                hm_out, reg_out = model(bev)
+            preds_all.append(decode_predictions(hm_out[0], reg_out[0], score_thresh=0.22))
+            gts_all.append(boxes)
+        return evaluate_center_distance_ap(preds_all, gts_all, dist_thresh=2.0)
+
+    clear_metrics = eval_split(train_data[:40])
+    rain_metrics = eval_split(test_data)
+
+    torch.save(model.state_dict(), CKPT_DIR / "e0_mini_centerpoint_pillars.pth")
+    report = {
+        "model": "CenterPoint-Pillars (Pure PyTorch 2.x)",
+        "device": gpu_name,
+        "epochs": epochs,
+        "e0_clear_metrics": clear_metrics,
+        "e0_rain_night_metrics": rain_metrics,
     }
-    (ENV_DIR / "nb3_env_report.json").write_text(json.dumps(env_report, indent=2), encoding="utf-8")
-    print("[NB3] ENV REPORT:", json.dumps(env_report, indent=2), flush=True)
+    (CKPT_DIR / "nb3_e0_mini_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    print("\n=== [NB3 E0 BASELINE REPORT] ===", flush=True)
+    print(json.dumps(report, indent=2), flush=True)
     print("=== [LiDARSynthV · NB3] COMPLETED SUCCESSFULLY! ===", flush=True)
 
 
