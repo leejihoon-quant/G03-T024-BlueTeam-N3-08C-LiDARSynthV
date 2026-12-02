@@ -1,6 +1,6 @@
 {
-  "job_id": 6,
+  "job_id": 7,
   "action": "run",
   "script": "jobs/NB1/task.py",
-  "note": "NB1 MEGA (SSD Cache): Build lidar_cache.tar -> E0 -> E1(s42,s102) -> E2"
+  "note": "NB1 MEGA (Clean float32): E0 -> E1(s42,s102) -> E2"
 }
