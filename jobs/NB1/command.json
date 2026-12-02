@@ -1,6 +1,5 @@
 {
-  "job_id": 10,
-  "action": "run",
-  "script": "jobs/NB1/task.py",
-  "note": "NB1 FINAL (Job #10): Push Top-5 real SG rain scenes + reports to assets/final_demo"
+  "job_id": 11,
+  "action": "shutdown",
+  "note": "manual shutdown"
 }
