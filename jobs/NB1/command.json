@@ -1,6 +1,6 @@
 {
-  "job_id": 8,
+  "job_id": 9,
   "action": "run",
   "script": "jobs/NB1/task.py",
-  "note": "NB1 PA1 (Job #8): E3_s42 -> E5_v2 (ground-aligned) -> Strict Rain-Only Split Eval"
+  "note": "NB1 Job #9 (90s): True-Rain Benchmark (38 real rain / 16 SG rain) + Top-5 Web Export"
 }
