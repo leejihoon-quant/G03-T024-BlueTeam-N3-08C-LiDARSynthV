@@ -1,0 +1,6 @@
+{
+  "job_id": 1,
+  "action": "run",
+  "script": "jobs/NB2/task.py",
+  "note": "Wave 1 NB2: Physics rain grid calibration vs real Singapore rain (JS-Div)"
+}
