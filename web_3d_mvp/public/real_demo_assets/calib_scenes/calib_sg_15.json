@@ -1,0 +1,55 @@
+{
+  "scene_id": "calib_sg_15",
+  "binary_file": "calib_sg_15.bin",
+  "num_points": 31022,
+  "weather": {
+    "rain_rate_mm_h": 15.0,
+    "wet_road_level": 0.45,
+    "enable_spray": true,
+    "sensor_max_range": 75.0,
+    "alpha_scale": 0.2,
+    "backscatter_scale": 0.1,
+    "seed": 2041
+  },
+  "gt_boxes": [
+    {
+      "id": "0bbdbf00",
+      "class": "car",
+      "cx": 1.018993309232176,
+      "cy": -17.2249265031358,
+      "cz": -1.362672607740607,
+      "dx": 4.045,
+      "dy": 1.874,
+      "dz": 1.606,
+      "yaw": -1.8187102968030828
+    },
+    {
+      "id": "5283c26a",
+      "class": "pedestrian",
+      "cx": 7.64934182643298,
+      "cy": -3.54606304257603,
+      "cz": -0.8633290708669106,
+      "dx": 0.539,
+      "dy": 0.519,
+      "dz": 1.744,
+      "yaw": 1.7029233666771237
+    },
+    {
+      "id": "7d48db7f",
+      "class": "car",
+      "cx": -5.66220491808205,
+      "cy": -32.19607337053584,
+      "cz": -1.9311457575628461,
+      "dx": 3.866,
+      "dy": 2.029,
+      "dz": 1.49,
+      "yaw": 1.3496360819664135
+    }
+  ],
+  "pred_e0": [],
+  "pred_e5": [],
+  "metadata": {
+    "title": "Singapore Thật — Mưa rào (15 mm/h)",
+    "location": "scene-0033"
+  }
+}

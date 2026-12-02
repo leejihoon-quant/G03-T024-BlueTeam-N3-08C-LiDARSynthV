@@ -1,9 +1,71 @@
 @import "tailwindcss";
 
+:root {
+  /* Wayve.ai Editorial Landing Tokens */
+  --wayve-bg: #ffffff;
+  --wayve-ink: #0a092f;
+  --wayve-body: #535353;
+  --wayve-dark-card: #0a092f;
+  --wayve-dark-navy: #1a1730;
+  --wayve-cyan: #50bbcf;
+
+  /* Foxglove.dev Studio Elevation Tokens */
+  --fg-canvas: #000000;
+  --fg-chrome: #121619;
+  --fg-panel: #21272a;
+  --fg-border: #343a3f;
+  --fg-muted: #a2a9b0;
+
+  /* LiDARSynthV Signature Accents */
+  --lsv-cyan: #00e0ff;
+  --lsv-emerald: #00ff66;
+  --lsv-red: #ef4444;
+}
+
 @layer base {
   body {
-    font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
   }
+}
+
+.font-display {
+  font-family: 'Work Sans', system-ui, sans-serif;
+}
+
+.font-editorial {
+  font-family: 'Karla', 'Inter', system-ui, sans-serif;
+}
+
+.font-mono-tech {
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+}
+
+/* Wayve-style directional hover sweep on pills */
+.wayve-pill {
+  position: relative;
+  overflow: hidden;
+  transition: all 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.wayve-pill:hover {
+  background-image: linear-gradient(117deg, rgba(255, 255, 255, 0) 25%, rgba(0, 224, 255, 0.85) 100%);
+  border-color: transparent;
+}
+
+/* WorldQuant-style continuous vertical JSON data stream */
+@keyframes jsonScrollUp {
+  0% {
+    transform: translateY(0%);
+  }
+  100% {
+    transform: translateY(-50%);
+  }
+}
+
+.animate-json-stream {
+  animation: jsonScrollUp 26s linear infinite;
+}
+.animate-json-stream:hover {
+  animation-play-state: paused;
 }
 
 ::-webkit-scrollbar {
@@ -11,12 +73,12 @@
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #0b1120;
+  background: #121619;
 }
 ::-webkit-scrollbar-thumb {
-  background: #1e293b;
-  border-radius: 999px;
+  background: #343a3f;
+  border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #334155;
+  background: #525960;
 }

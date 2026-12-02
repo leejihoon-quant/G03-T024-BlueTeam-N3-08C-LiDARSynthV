@@ -1,0 +1,9 @@
+{
+  "alpha_scale": 0.2,
+  "backscatter_scale": 0.1,
+  "wet_road_level": 0.9,
+  "js_intensity": 0.0164,
+  "js_range": 0.0004,
+  "combined_js": 0.01,
+  "avg_points": 27645.7
+}

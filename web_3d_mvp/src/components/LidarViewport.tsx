@@ -3,6 +3,11 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { Box3D, CameraPreset, ColorMode, DetectorView } from '../types';
 
+export interface CameraSyncState {
+  pos: [number, number, number];
+  target: [number, number, number];
+}
+
 interface LidarViewportProps {
   pointsBuffer: Float32Array | null;
   gtBoxes: Box3D[];
@@ -13,6 +18,10 @@ interface LidarViewportProps {
   detectorView: DetectorView;
   cameraPreset: CameraPreset;
   pointSize: number;
+  liveRainMmH?: number;
+  syncCamera?: CameraSyncState | null;
+  onCameraMove?: (state: CameraSyncState) => void;
+  showEgoCar?: boolean;
 }
 
 // Convert LiDAR (x-forward, y-left, z-up) -> Three.js (x-right, y-up, z-back)
@@ -22,16 +31,21 @@ function lidarToThree(x: number, y: number, z: number): [number, number, number]
 
 function getBoxColor(box: Box3D, mode: 'gt' | 'e0' | 'e5' | 'missed' | 'fp'): number {
   if (mode === 'missed') return 0xef4444; // Crimson Red (Missed by E0)
-  if (mode === 'fp') return 0xf97316; // Orange (False Positive Rain Noise)
+  if (mode === 'fp') return 0xf97316; // Orange
   if (mode === 'e5') {
-    if (box.class === 'motorbike') return 0x10b981; // Emerald
+    if (box.class === 'motorbike') return 0x00ff66; // Electric Emerald
     if (box.class === 'pedestrian') return 0xfbbf24; // Amber
-    return 0x38bdf8; // Sky Cyan
+    return 0x00e0ff; // Electric Cyan
   }
-  if (mode === 'e0') return 0xa78bfa; // Violet
-  // GT
-  if (box.source === 'inserted_vn_bank' || box.source === 'live_inserted') return 0x34d399;
-  return 0x94a3b8;
+  if (mode === 'e0') return 0x937af6; // Violet
+  if (box.source === 'inserted_vn_bank' || box.source === 'live_inserted') return 0x00ff66;
+  return 0x64748b;
+}
+
+// Deterministic hash in [0, 1) so rain slider doesn't flicker randomly
+function fastHash(i: number): number {
+  const s = Math.sin(i * 12.9898 + 78.233) * 43758.5453;
+  return s - Math.floor(s);
 }
 
 export const LidarViewport: React.FC<LidarViewportProps> = ({
@@ -44,26 +58,32 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
   detectorView,
   cameraPreset,
   pointSize,
+  liveRainMmH = 0,
+  syncCamera,
+  onCameraMove,
+  showEgoCar = true,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
-  const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
   const pointsGroupRef = useRef<THREE.Group | null>(null);
   const boxesGroupRef = useRef<THREE.Group | null>(null);
-  const autoOrbitRef = useRef<boolean>(false);
+  const presetRef = useRef<CameraPreset>(cameraPreset);
+  const isApplyingSyncRef = useRef<boolean>(false);
 
-  // Initialize Three.js Scene once
+  presetRef.current = cameraPreset;
+
+  // Initialize pure #000000 Foxglove/Cinema Three.js scene
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#060911');
-    scene.fog = new THREE.FogExp2('#060911', 0.0085);
+    scene.background = new THREE.Color('#000000');
+    scene.fog = new THREE.FogExp2('#000000', 0.0075);
 
-    const camera = new THREE.PerspectiveCamera(55, el.clientWidth / el.clientHeight, 0.2, 250);
-    camera.position.set(-14, 11, 14);
+    const camera = new THREE.PerspectiveCamera(54, el.clientWidth / Math.max(1, el.clientHeight), 0.2, 260);
+    camera.position.set(-15, 11.5, 14);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     renderer.setSize(el.clientWidth, el.clientHeight);
@@ -72,52 +92,62 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
-    controls.dampingFactor = 0.06;
+    controls.dampingFactor = 0.065;
     controls.target.set(12, -1, 0);
-    controls.maxDistance = 95;
+    controls.maxDistance = 105;
 
-    // Subtle radar distance rings (10m, 20m, 30m, 40m)
-    const ringMat = new THREE.LineBasicMaterial({ color: 0x1e293b, transparent: true, opacity: 0.65 });
-    [10, 20, 30, 40].forEach((radius) => {
-      const segs = 96;
+    const handleControlChange = () => {
+      if (isApplyingSyncRef.current || !onCameraMove) return;
+      onCameraMove({
+        pos: [camera.position.x, camera.position.y, camera.position.z],
+        target: [controls.target.x, controls.target.y, controls.target.z],
+      });
+    };
+    controls.addEventListener('change', handleControlChange);
+
+    // Subtle Foxglove-grade concentric range rings (15m critical zone in cyan tint, 30m, 45m)
+    [
+      { r: 15, color: 0x0e4f5c, op: 0.75 },
+      { r: 30, color: 0x1e252c, op: 0.65 },
+      { r: 45, color: 0x151b21, op: 0.55 },
+    ].forEach(({ r, color, op }) => {
+      const segs = 128;
       const pts: THREE.Vector3[] = [];
       for (let i = 0; i <= segs; i++) {
         const a = (i / segs) * Math.PI * 2;
-        pts.push(new THREE.Vector3(Math.cos(a) * radius, -1.75, Math.sin(a) * radius));
+        pts.push(new THREE.Vector3(Math.cos(a) * r, -1.75, Math.sin(a) * r));
       }
       const geom = new THREE.BufferGeometry().setFromPoints(pts);
-      scene.add(new THREE.Line(geom, ringMat));
+      scene.add(new THREE.Line(geom, new THREE.LineBasicMaterial({ color, transparent: true, opacity: op })));
     });
 
-    // Ego VinFast VF8/VF9 Vehicle Silhouette at Origin
-    const egoGroup = new THREE.Group();
-    const egoBody = new THREE.BoxGeometry(4.75, 1.55, 1.93);
-    const egoEdges = new THREE.EdgesGeometry(egoBody);
-    const egoWire = new THREE.LineSegments(
-      egoEdges,
-      new THREE.LineBasicMaterial({ color: 0x06b6d4 })
-    );
-    const egoFill = new THREE.Mesh(
-      egoBody,
-      new THREE.MeshBasicMaterial({ color: 0x0891b2, transparent: true, opacity: 0.22 })
-    );
-    egoGroup.add(egoWire, egoFill);
-    egoGroup.position.set(0, -0.95, 0);
-    scene.add(egoGroup);
+    if (showEgoCar) {
+      const egoGroup = new THREE.Group();
+      const egoBody = new THREE.BoxGeometry(4.75, 1.55, 1.93);
+      const egoWire = new THREE.LineSegments(
+        new THREE.EdgesGeometry(egoBody),
+        new THREE.LineBasicMaterial({ color: 0x00e0ff })
+      );
+      const egoFill = new THREE.Mesh(
+        egoBody,
+        new THREE.MeshBasicMaterial({ color: 0x00e0ff, transparent: true, opacity: 0.14 })
+      );
+      egoGroup.add(egoWire, egoFill);
+      egoGroup.position.set(0, -0.95, 0);
+      scene.add(egoGroup);
 
-    // LiDAR Roof Sensor Beacon
-    const sensorDot = new THREE.Mesh(
-      new THREE.SphereGeometry(0.18, 16, 16),
-      new THREE.MeshBasicMaterial({ color: 0x22d3ee })
-    );
-    sensorDot.position.set(0, 0.05, 0);
-    scene.add(sensorDot);
+      const beacon = new THREE.Mesh(
+        new THREE.SphereGeometry(0.16, 16, 16),
+        new THREE.MeshBasicMaterial({ color: 0x00ff66 })
+      );
+      beacon.position.set(0, 0.06, 0);
+      scene.add(beacon);
+    }
 
     const pointsGroup = new THREE.Group();
     const boxesGroup = new THREE.Group();
     scene.add(pointsGroup, boxesGroup);
 
-    sceneRef.current = scene;
     cameraRef.current = camera;
     controlsRef.current = controls;
     pointsGroupRef.current = pointsGroup;
@@ -129,57 +159,69 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
     const animate = () => {
       animId = requestAnimationFrame(animate);
       const t = clock.getElapsedTime();
-      if (autoOrbitRef.current && cameraRef.current && controlsRef.current) {
-        const angle = t * 0.35;
-        cameraRef.current.position.set(
-          10 + Math.cos(angle) * 26,
-          12 + Math.sin(t * 0.5) * 2.5,
-          Math.sin(angle) * 26
-        );
-        controlsRef.current.target.set(12, -1, 0);
+      if (presetRef.current === 'orbit') {
+        const angle = t * 0.28;
+        camera.position.set(10 + Math.cos(angle) * 28, 12.5 + Math.sin(t * 0.45) * 2.2, Math.sin(angle) * 28);
+        controls.target.set(10, -1, 0);
+      } else if (presetRef.current === 'flythrough') {
+        // Cinematic FPV street dive inspired by youtube-video.mp4 & youtube-video (1).mp4
+        const cycle = (t * 0.16) % 1.0;
+        const x = -12 + cycle * 32;
+        const y = 3.2 - Math.sin(cycle * Math.PI) * 1.1;
+        const z = Math.sin(cycle * Math.PI * 2) * 3.8;
+        camera.position.set(x, y, z);
+        controls.target.set(x + 14, -0.8, z * 0.4);
       }
       controls.update();
       renderer.render(scene, camera);
     };
     animate();
 
-    const onResize = () => {
+    const ro = new ResizeObserver(() => {
       if (!el) return;
-      camera.aspect = el.clientWidth / el.clientHeight;
+      camera.aspect = el.clientWidth / Math.max(1, el.clientHeight);
       camera.updateProjectionMatrix();
       renderer.setSize(el.clientWidth, el.clientHeight);
-    };
-    window.addEventListener('resize', onResize);
+    });
+    ro.observe(el);
 
     return () => {
       cancelAnimationFrame(animId);
-      window.removeEventListener('resize', onResize);
+      ro.disconnect();
+      controls.removeEventListener('change', handleControlChange);
       controls.dispose();
       renderer.dispose();
-      if (el.contains(renderer.domElement)) {
-        el.removeChild(renderer.domElement);
-      }
+      if (el.contains(renderer.domElement)) el.removeChild(renderer.domElement);
     };
-  }, []);
+  }, [showEgoCar]);
 
-  // Handle Camera Presets
+  // Apply external synced camera (for Split-Screen E0 vs E5_v2)
+  useEffect(() => {
+    if (!syncCamera || !cameraRef.current || !controlsRef.current) return;
+    isApplyingSyncRef.current = true;
+    cameraRef.current.position.set(...syncCamera.pos);
+    controlsRef.current.target.set(...syncCamera.target);
+    controlsRef.current.update();
+    isApplyingSyncRef.current = false;
+  }, [syncCamera]);
+
+  // Apply Camera Presets
   useEffect(() => {
     const cam = cameraRef.current;
     const ctrl = controlsRef.current;
     if (!cam || !ctrl) return;
-    autoOrbitRef.current = cameraPreset === 'orbit';
-
     if (cameraPreset === 'ego3d') {
-      cam.position.set(-14, 10.5, 13.5);
+      cam.position.set(-15, 11.5, 14);
       ctrl.target.set(12, -1, 0);
+      ctrl.update();
     } else if (cameraPreset === 'bev') {
-      cam.position.set(12, 46, 0.01);
-      ctrl.target.set(12, -1.5, 0);
+      cam.position.set(10, 48, 0.01);
+      ctrl.target.set(10, -1.5, 0);
+      ctrl.update();
     }
-    ctrl.update();
   }, [cameraPreset]);
 
-  // Update Point Cloud Geometry & Colors
+  // Update Point Cloud Geometry with Live Client-Side Beer-Lambert Rain Filter
   useEffect(() => {
     const group = pointsGroupRef.current;
     if (!group) return;
@@ -190,116 +232,122 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
       (child.material as THREE.Material).dispose();
       group.remove(child);
     }
-
     if (!pointsBuffer || pointsBuffer.length === 0) return;
 
-    const stride = 5; // [x, y, z, intensity, label]
+    const stride = 5;
     const baseCount = Math.floor(pointsBuffer.length / stride);
-
-    // Also synthesize sparse surface points for live-inserted objects
+    const alpha = liveRainMmH > 1 ? 0.2 * 0.0085 * Math.pow(liveRainMmH, 0.63) : 0;
+    const nRainNoise = liveRainMmH > 1 ? Math.floor(Math.min(1200, liveRainMmH * 14)) : 0;
     const extraPtsPerObj = 110;
-    const totalCount = baseCount + extraBoxes.length * extraPtsPerObj;
 
-    const positions = new Float32Array(totalCount * 3);
-    const colors = new Float32Array(totalCount * 3);
+    const posList: number[] = [];
+    const colList: number[] = [];
     const c = new THREE.Color();
 
     for (let i = 0; i < baseCount; i++) {
       const x = pointsBuffer[i * stride];
       const y = pointsBuffer[i * stride + 1];
       const z = pointsBuffer[i * stride + 2];
-      const intensity = pointsBuffer[i * stride + 3];
+      let intensity = pointsBuffer[i * stride + 3];
       const label = Math.round(pointsBuffer[i * stride + 4]);
 
-      const [tx, ty, tz] = lidarToThree(x, y, z);
-      positions[i * 3] = tx;
-      positions[i * 3 + 1] = ty;
-      positions[i * 3 + 2] = tz;
-
-      if (colorMode === 'physics') {
-        if (label === 3) {
-          c.setHex(0xf43f5e); // Raindrop backscatter (neon rose)
-        } else if (label === 4) {
-          c.setHex(0xc084fc); // Tire spray (violet)
-        } else if (label === 2) {
-          c.setHex(0x34d399); // Inserted VN motorbike/pedestrian (emerald)
-        } else if (label === 1) {
-          // Ground asphalt scaled by intensity (wet road looks darker)
-          const v = 0.14 + intensity * 0.38;
-          c.setRGB(v * 0.75, v * 0.92, v * 1.25);
-        } else {
-          // Cars / buildings
-          const v = 0.45 + intensity * 0.55;
-          c.setRGB(v * 0.65, v * 0.95, v);
-        }
-      } else if (colorMode === 'intensity') {
-        c.setHSL(0.62 - Math.min(1, intensity) * 0.55, 0.9, 0.52);
-      } else {
-        const hNorm = Math.max(0, Math.min(1, (z + 2.0) / 5.5));
-        c.setHSL(0.66 - hNorm * 0.58, 0.88, 0.55);
+      // Apply live Beer-Lambert attenuation when slider > 0
+      if (alpha > 0) {
+        const dist = Math.hypot(x, y, z);
+        const trans = Math.exp(-2.0 * alpha * dist);
+        intensity *= trans;
+        const isGround = z < -1.45;
+        const dropProb = (1 - trans) * 0.85 + (isGround ? (liveRainMmH / 60) * 0.28 : 0);
+        if (fastHash(i) < dropProb) continue;
       }
 
-      colors[i * 3] = c.r;
-      colors[i * 3 + 1] = c.g;
-      colors[i * 3 + 2] = c.b;
+      const [tx, ty, tz] = lidarToThree(x, y, z);
+      posList.push(tx, ty, tz);
+
+      if (colorMode === 'cinema') {
+        // Signature youtube-video.mp4 palette: Deep Electric Blue (#0055FF) -> Neon Emerald (#00FF66) by height
+        const hNorm = Math.max(0, Math.min(1, (z + 2.0) / 4.8));
+        c.setRGB(
+          0.02 + hNorm * 0.08,
+          0.22 + hNorm * 0.78,
+          1.0 - hNorm * 0.62
+        );
+      } else if (colorMode === 'physics') {
+        if (label === 3) {
+          c.setHex(0xf43f5e); // Rain backscatter
+        } else if (label === 4) {
+          c.setHex(0xc084fc); // Tire spray
+        } else if (label === 2) {
+          c.setHex(0x00ff66); // Inserted VN object
+        } else if (label === 1 || z < -1.45) {
+          const v = 0.14 + intensity * 0.42;
+          c.setRGB(v * 0.65, v * 0.9, v * 1.25);
+        } else {
+          const v = 0.45 + intensity * 0.55;
+          c.setRGB(v * 0.55, v * 0.95, v);
+        }
+      } else if (colorMode === 'intensity') {
+        c.setHSL(0.62 - Math.min(1, intensity) * 0.55, 0.95, 0.54);
+      } else {
+        const hNorm = Math.max(0, Math.min(1, (z + 2.0) / 5.5));
+        c.setHSL(0.64 - hNorm * 0.46, 0.92, 0.54);
+      }
+      colList.push(c.r, c.g, c.b);
+    }
+
+    // Dynamic near-field raindrop backscatter returns when liveRainMmH > 1
+    for (let r = 0; r < nRainNoise; r++) {
+      const dist = 1.5 + fastHash(r + 9001) * 20.0;
+      const az = (fastHash(r + 3001) - 0.5) * Math.PI * 2;
+      const el = (fastHash(r + 5001) - 0.5) * 0.45;
+      const rx = dist * Math.cos(el) * Math.cos(az);
+      const ry = dist * Math.cos(el) * Math.sin(az);
+      const rz = dist * Math.sin(el) + 0.2;
+      const [tx, ty, tz] = lidarToThree(rx, ry, rz);
+      posList.push(tx, ty, tz);
+      c.setHex(colorMode === 'cinema' ? 0x00e0ff : 0xf43f5e);
+      colList.push(c.r, c.g, c.b);
     }
 
     // Live-inserted VN objects
-    let offset = baseCount;
-    extraBoxes.forEach((b) => {
+    extraBoxes.forEach((b, bIdx) => {
       for (let k = 0; k < extraPtsPerObj; k++) {
-        const lx = (Math.random() - 0.5) * b.dx;
-        const ly = (Math.random() - 0.5) * b.dy;
-        const lz = (Math.random() - 0.5) * b.dz;
+        const lx = (fastHash(bIdx * 500 + k * 3) - 0.5) * b.dx;
+        const ly = (fastHash(bIdx * 500 + k * 3 + 1) - 0.5) * b.dy;
+        const lz = (fastHash(bIdx * 500 + k * 3 + 2) - 0.5) * b.dz;
         const cosY = Math.cos(b.yaw);
         const sinY = Math.sin(b.yaw);
-        const gx = b.cx + lx * cosY - ly * sinY;
-        const gy = b.cy + lx * sinY + ly * cosY;
-        const gz = b.cz + lz;
-        const [tx, ty, tz] = lidarToThree(gx, gy, gz);
-
-        positions[offset * 3] = tx;
-        positions[offset * 3 + 1] = ty;
-        positions[offset * 3 + 2] = tz;
-        c.setHex(b.class === 'motorbike' ? 0x10b981 : 0xfbbf24);
-        colors[offset * 3] = c.r;
-        colors[offset * 3 + 1] = c.g;
-        colors[offset * 3 + 2] = c.b;
-        offset++;
+        const [tx, ty, tz] = lidarToThree(b.cx + lx * cosY - ly * sinY, b.cy + lx * sinY + ly * cosY, b.cz + lz);
+        posList.push(tx, ty, tz);
+        c.setHex(b.class === 'motorbike' ? 0x00ff66 : 0xfbbf24);
+        colList.push(c.r, c.g, c.b);
       }
     });
 
     const geom = new THREE.BufferGeometry();
-    geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-
+    geom.setAttribute('position', new THREE.Float32BufferAttribute(posList, 3));
+    geom.setAttribute('color', new THREE.Float32BufferAttribute(colList, 3));
     const mat = new THREE.PointsMaterial({
       size: pointSize,
       vertexColors: true,
       sizeAttenuation: true,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.94,
     });
-
     group.add(new THREE.Points(geom, mat));
-  }, [pointsBuffer, extraBoxes, colorMode, pointSize]);
+  }, [pointsBuffer, extraBoxes, colorMode, pointSize, liveRainMmH]);
 
   // Update 3D Bounding Boxes
   useEffect(() => {
     const group = boxesGroupRef.current;
     if (!group) return;
-
-    while (group.children.length > 0) {
-      const obj = group.children[0];
-      group.remove(obj);
-    }
+    while (group.children.length > 0) group.remove(group.children[0]);
 
     const addBoxMesh = (box: Box3D, mode: 'gt' | 'e0' | 'e5' | 'missed' | 'fp') => {
       const boxGeom = new THREE.BoxGeometry(box.dx, box.dz, box.dy);
-      const edges = new THREE.EdgesGeometry(boxGeom);
       const color = getBoxColor(box, mode);
       const line = new THREE.LineSegments(
-        edges,
+        new THREE.EdgesGeometry(boxGeom),
         new THREE.LineBasicMaterial({ color })
       );
       const fill = new THREE.Mesh(
@@ -307,10 +355,9 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
         new THREE.MeshBasicMaterial({
           color,
           transparent: true,
-          opacity: mode === 'missed' ? 0.22 : mode === 'fp' ? 0.25 : 0.1,
+          opacity: mode === 'missed' ? 0.22 : 0.1,
         })
       );
-
       const wrapper = new THREE.Group();
       wrapper.add(line, fill);
       const [tx, ty, tz] = lidarToThree(box.cx, box.cy, box.cz);
@@ -320,7 +367,6 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
     };
 
     const allGT = [...gtBoxes, ...extraBoxes];
-
     if (detectorView === 'gt') {
       allGT.forEach((b) => addBoxMesh(b, 'gt'));
     } else if (detectorView === 'e0') {
@@ -328,15 +374,14 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
     } else if (detectorView === 'e5') {
       [...predE5, ...extraBoxes].forEach((b) => addBoxMesh(b, 'e5'));
     } else {
-      // Compare Mode: show E5 detections in Emerald/Cyan + highlight objects MISSED by E0 in Crimson Red!
-      const e0Ids = new Set(predE0.filter((b) => !b.false_positive).map((b) => b.id));
+      // Compare Mode: match E0 detections against E5/GT by 2.0m center distance -> highlight E0 misses in Crimson Red!
+      const isMatchedByE0 = (b: Box3D) =>
+        predE0.some((p) => p.class === b.class && Math.hypot(p.cx - b.cx, p.cy - b.cy) <= 2.2);
+
       [...predE5, ...extraBoxes].forEach((b) => {
-        const missedByE0 = !e0Ids.has(b.id) && b.source !== 'live_inserted';
-        addBoxMesh(b, missedByE0 ? 'missed' : 'e5');
+        const missed = b.source !== 'live_inserted' && !isMatchedByE0(b);
+        addBoxMesh(b, missed ? 'missed' : 'e5');
       });
-      predE0
-        .filter((b) => b.false_positive)
-        .forEach((b) => addBoxMesh(b, 'fp'));
     }
   }, [gtBoxes, predE0, predE5, extraBoxes, detectorView]);
 

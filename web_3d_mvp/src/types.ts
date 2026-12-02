@@ -33,21 +33,11 @@ export interface SceneManifest {
     title?: string;
     location?: string;
     note?: string;
+    sample_token?: string;
   };
 }
 
-export interface SceneIndexItem {
-  scene_id: string;
-  title: string;
-  rain_rate_mm_h: number;
-  wet_road_level: number;
-  num_points: number;
-  gt_count: number;
-  e0_detected: number;
-  e0_fp: number;
-  e5_detected: number;
-}
-
-export type ColorMode = 'physics' | 'intensity' | 'height';
+export type ColorMode = 'cinema' | 'physics' | 'intensity' | 'height';
 export type DetectorView = 'compare' | 'e5' | 'e0' | 'gt';
-export type CameraPreset = 'ego3d' | 'bev' | 'orbit';
+export type CameraPreset = 'ego3d' | 'bev' | 'orbit' | 'flythrough';
+export type AppRoute = 'landing' | 'studio' | 'video';

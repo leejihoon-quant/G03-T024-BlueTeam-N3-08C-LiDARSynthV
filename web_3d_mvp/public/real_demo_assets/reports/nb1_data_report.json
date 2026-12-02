@@ -1,0 +1,25 @@
+{
+  "lidar_parts_downloaded": [
+    "v1.0-trainval01_blobs_lidar.tgz",
+    "v1.0-trainval02_blobs_lidar.tgz"
+  ],
+  "keyframes_extracted_this_run": 0,
+  "scene_counts": {
+    "sg_clear": 105,
+    "other_clear": 65,
+    "sg_rain": 0,
+    "other_rain": 0,
+    "sg_night": 0
+  },
+  "splits": {
+    "train_clear": 145,
+    "test_clear": 25,
+    "val_rain": 0,
+    "test_rain": 0
+  },
+  "vn_object_bank_counts": {
+    "motorbike": 500,
+    "pedestrian": 500,
+    "car": 500
+  }
+}
