@@ -423,10 +423,40 @@ def ensure_local_ssd_cache(
             return LOCAL_CACHE_DIR
         else:
             waited = 0
-            while not tar_on_drive.exists():
-                print(f"[SSD-CACHE WAIT] Waiting for NB1 to finish packing lidar_cache.tar... elapsed={waited}s", flush=True)
+            while not tar_on_drive.exists() and waited < 40:
+                print(f"[SSD-CACHE WAIT] Checking for lidar_cache.tar... elapsed={waited}s", flush=True)
                 time.sleep(20)
                 waited += 20
+
+            if not tar_on_drive.exists():
+                print("[SSD-CACHE FALLBACK] lidar_cache.tar not visible via Drive shortcut; copying 8-thread directly to local SSD...", flush=True)
+                t0 = time.time()
+                nusc_drive = FastNuScenes(SUBSET_DIR, version="v1.0-trainval")
+                splits = json.loads((SUBSET_DIR / "splits.json").read_text(encoding="utf-8"))
+                toks = (
+                    collect_tokens_for_scenes(nusc_drive, splits["train_clear"], max_frames=max_train_frames)
+                    + collect_tokens_for_scenes(nusc_drive, splits["test_clear"], max_frames=max_test_frames)
+                    + collect_tokens_for_scenes(nusc_drive, splits["test_rain"], max_frames=max_test_frames)
+                    + collect_tokens_for_scenes(nusc_drive, splits.get("val_rain", []), max_frames=500)
+                )
+                rel_files = sorted({nusc_drive.sample_lidar[t]["filename"] for t in toks if t in nusc_drive.sample_lidar})
+                LOCAL_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+                meta_dst = LOCAL_CACHE_DIR / "v1.0-trainval"
+                if not meta_dst.exists():
+                    shutil.copytree(SUBSET_DIR / "v1.0-trainval", meta_dst)
+
+                def _copy_fb(rel_path: str):
+                    src = SUBSET_DIR / rel_path
+                    dst = LOCAL_CACHE_DIR / rel_path
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    if not dst.exists() and src.exists():
+                        shutil.copyfile(src, dst)
+
+                with ThreadPoolExecutor(max_workers=8) as ex:
+                    list(ex.map(_copy_fb, rel_files))
+                ready_marker.write_text("ok", encoding="utf-8")
+                print(f"[SSD-CACHE FALLBACK] Copied {len(rel_files)} files to {LOCAL_CACHE_DIR} in {time.time()-t0:.1f}s!", flush=True)
+                return LOCAL_CACHE_DIR
 
     # Extract single archive from Drive -> Local NVMe SSD (~10-15s total!)
     t0 = time.time()
