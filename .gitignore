@@ -1,0 +1,22 @@
+# Dependencies & builds
+node_modules/
+dist/
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Secrets & local env
+.env
+.env.local
+*.pat
+*token*
+
+# Large datasets / checkpoints (keep these in shared Google Drive, NOT Git)
+*.pth
+*.ckpt
+*.tgz
+*.tar.gz
+*.zip
+data/
+checkpoints/

@@ -1,0 +1,46 @@
+[
+  {
+    "scene_id": "vn_rain_0",
+    "title": "Trời quang (Baseline)",
+    "rain_rate_mm_h": 0.0,
+    "wet_road_level": 0.0,
+    "num_points": 10424,
+    "gt_count": 10,
+    "e0_detected": 10,
+    "e0_fp": 0,
+    "e5_detected": 10
+  },
+  {
+    "scene_id": "vn_rain_15",
+    "title": "Mưa rào nhẹ (15 mm/h)",
+    "rain_rate_mm_h": 15.0,
+    "wet_road_level": 0.45,
+    "num_points": 7087,
+    "gt_count": 10,
+    "e0_detected": 9,
+    "e0_fp": 0,
+    "e5_detected": 10
+  },
+  {
+    "scene_id": "vn_rain_35",
+    "title": "Mưa lớn nhiệt đới (35 mm/h)",
+    "rain_rate_mm_h": 35.0,
+    "wet_road_level": 0.78,
+    "num_points": 4232,
+    "gt_count": 10,
+    "e0_detected": 4,
+    "e0_fp": 1,
+    "e5_detected": 10
+  },
+  {
+    "scene_id": "vn_rain_55",
+    "title": "Mưa giông ngập đường (55 mm/h)",
+    "rain_rate_mm_h": 55.0,
+    "wet_road_level": 0.95,
+    "num_points": 3698,
+    "gt_count": 10,
+    "e0_detected": 4,
+    "e0_fp": 1,
+    "e5_detected": 10
+  }
+]
