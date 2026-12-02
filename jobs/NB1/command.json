@@ -1,0 +1,6 @@
+{
+  "job_id": 1,
+  "action": "run",
+  "script": "jobs/NB1/task.py",
+  "note": "Wave 1 NB1: Download nuScenes LiDAR parts 01-02 + build VN Object Bank"
+}
