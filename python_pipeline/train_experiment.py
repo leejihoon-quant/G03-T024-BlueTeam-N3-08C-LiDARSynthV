@@ -320,6 +320,11 @@ def run_stage_experiment(
     save_preds: bool = False,
 ) -> Dict:
     """Runs one complete training + evaluation stage with automatic skip-if-already-completed."""
+    print(f"\n================ [STAGE START: {run_tag} | mode={exp_mode} | seed={seed} | ep={epochs}] ================", flush=True)
+    set_all_seeds(seed)
+
+    # IMPORTANT: Wait for shared Drive shortcut BEFORE creating any subdirectories so we never create a rogue empty folder!
+    wait_for_flag(SUBSET_DIR / ".wave2_data_ready.json", "NB1 Data Factory (Clear + Real Rain)")
     CKPT_DIR.mkdir(parents=True, exist_ok=True)
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -328,10 +333,6 @@ def run_stage_experiment(
         print(f"[AUTO-RESUME] Stage {run_tag} already completed! Skipping & loading {metrics_file.name}.", flush=True)
         return json.loads(metrics_file.read_text(encoding="utf-8"))
 
-    print(f"\n================ [STAGE START: {run_tag} | mode={exp_mode} | seed={seed} | ep={epochs}] ================", flush=True)
-    set_all_seeds(seed)
-
-    wait_for_flag(SUBSET_DIR / ".wave2_data_ready.json", "NB1 Data Factory (Clear + Real Rain)")
     weather_calib = {}
     if require_calib:
         wait_for_flag(CALIB_DIR / ".calib_ready.json", "NB1 Stage 2 Physics Rain Calibration")
