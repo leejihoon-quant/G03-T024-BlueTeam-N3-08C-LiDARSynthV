@@ -44,6 +44,7 @@ from centerpoint_pillars import (
 from fast_nuscenes import FastNuScenes
 from physics_engine import (
     WeatherParams,
+    estimate_ground_mask,
     insert_objects_with_occlusion,
     simulate_tropical_rain,
 )
@@ -185,10 +186,18 @@ class VNObjectBank:
     def sample_objects_for_scene(
         self,
         rng: np.random.Generator,
-        n_motorbikes: int = 4,
-        n_pedestrians: int = 3,
+        n_motorbikes: int = 2,
+        n_pedestrians: int = 2,
+        scene_pts: Optional[np.ndarray] = None,
     ) -> List[Tuple[np.ndarray, Dict]]:
         objs: List[Tuple[np.ndarray, Dict]] = []
+        ground_pts = None
+        if scene_pts is not None and len(scene_pts) > 50:
+            g_mask, _ = estimate_ground_mask(scene_pts)
+            g_cand = scene_pts[g_mask]
+            if len(g_cand) > 20:
+                ground_pts = g_cand
+
         for cls_name, count in (("motorbike", n_motorbikes), ("pedestrian", n_pedestrians)):
             cls_list = self.meta.get(cls_name, [])
             if not cls_list:
@@ -197,12 +206,28 @@ class VNObjectBank:
                 idx = int(rng.integers(0, len(cls_list)))
                 m = cls_list[idx]
                 local_pts = self.arrays[f"{cls_name}_{idx}"].copy()
+                dx, dy, dz = float(m["dx"]), float(m["dy"]), float(m["dz"])
 
-                target_r = float(np.clip(m["orig_range"] * rng.uniform(0.85, 1.15), 5.0, 36.0))
-                az = float(rng.uniform(-0.85, 0.85))
-                cx = target_r * math.cos(az)
-                cy = target_r * math.sin(az)
-                cz = -1.05 if cls_name == "motorbike" else -0.92
+                # Pick realistic road/crosswalk position snapped to actual local ground_z
+                cx, cy, gz = None, None, -1.75
+                if ground_pts is not None:
+                    gx, gy, gz_arr = ground_pts[:, 0], ground_pts[:, 1], ground_pts[:, 2]
+                    if cls_name == "motorbike":
+                        valid = (gx >= 6.0) & (gx <= 32.0) & (np.abs(gy) <= 5.5)
+                    else:
+                        valid = (gx >= 6.0) & (gx <= 28.0) & (np.abs(gy) >= 2.5) & (np.abs(gy) <= 7.5)
+                    v_idx = np.flatnonzero(valid)
+                    if len(v_idx) > 0:
+                        pick = int(rng.choice(v_idx))
+                        cx, cy, gz = float(gx[pick]), float(gy[pick]), float(gz_arr[pick])
+
+                if cx is None:
+                    target_r = float(np.clip(m["orig_range"] * rng.uniform(0.85, 1.15), 6.0, 30.0))
+                    az = float(rng.uniform(-0.35, 0.35))
+                    cx = target_r * math.cos(az)
+                    cy = target_r * math.sin(az)
+
+                cz = gz + 0.5 * dz
                 yaw = float(m["orig_yaw"])
 
                 world_pts = local_pts.copy()
@@ -216,9 +241,9 @@ class VNObjectBank:
                     "cx": cx,
                     "cy": cy,
                     "cz": cz,
-                    "dx": float(m["dx"]),
-                    "dy": float(m["dy"]),
-                    "dz": float(m["dz"]),
+                    "dx": dx,
+                    "dy": dy,
+                    "dz": dz,
                     "yaw": yaw,
                 }
                 objs.append((world_pts, box))
@@ -262,26 +287,27 @@ class LiDARSynthVDataset(Dataset):
         if self.exp_mode == "E2" and rng.random() < 0.65:
             pts = naive_random_noise_e2(pts, rng)
 
-        # E4 / E5 / E6: Insert Real VN Motorbikes & Pedestrians BEFORE Weather (Golden Rule)
+        # E4 / E5 / E6: Ground-aligned Real VN Object Insertion BEFORE Weather (Golden Rule)
         lbl = None
-        if self.exp_mode in ("E4", "E5", "E6") and self.vn_bank is not None and rng.random() < 0.75:
+        if self.exp_mode in ("E4", "E5", "E6") and self.vn_bank is not None and rng.random() < 0.55:
             to_insert = self.vn_bank.sample_objects_for_scene(
                 rng,
-                n_motorbikes=int(rng.integers(2, 6)),
-                n_pedestrians=int(rng.integers(1, 4)),
+                n_motorbikes=int(rng.integers(1, 3)),
+                n_pedestrians=int(rng.integers(1, 3)),
+                scene_pts=pts,
             )
             pts, boxes, lbl = insert_objects_with_occlusion(pts, boxes, to_insert)
 
-        # E3 / E5 / E6: Calibrated Tropical Rain & Wet-Road Physics (65% rainy, 35% clear to protect clear AP)
+        # E3 / E5 / E6: Calibrated Tropical Rain & Wet-Road Physics (range-dependent attenuation + regularization)
         if self.exp_mode in ("E3", "E5", "E6") and rng.random() < 0.65:
-            alpha_s = float(self.weather_calib.get("alpha_scale", 0.35))
-            bs_s = float(self.weather_calib.get("backscatter_scale", 0.35))
+            base_alpha = float(self.weather_calib.get("alpha_scale", 0.25))
+            base_bs = float(self.weather_calib.get("backscatter_scale", 0.15))
             wp = WeatherParams(
-                rain_rate_mm_h=float(rng.uniform(10.0, 50.0)),
+                rain_rate_mm_h=float(rng.uniform(15.0, 55.0)),
                 wet_road_level=float(rng.uniform(0.55, 0.95)),
                 enable_spray=True,
-                alpha_scale=alpha_s,
-                backscatter_scale=bs_s,
+                alpha_scale=float(rng.uniform(base_alpha, min(0.50, base_alpha * 2.0))),
+                backscatter_scale=float(rng.uniform(base_bs, min(0.35, base_bs * 2.5))),
                 seed=int(rng.integers(1, 1_000_000)),
             )
             pts, _ = simulate_tropical_rain(pts, boxes, lbl, wp)
