@@ -1,6 +1,6 @@
 {
-  "job_id": 8,
+  "job_id": 9,
   "action": "run",
   "script": "jobs/NB3/task.py",
-  "note": "NB3 MEGA (Job #8): RAM-loaded VNObjectBank -> E5(s42,s202) -> E6 -> Final"
+  "note": "NB3 MEGA (Clean float32): E5(s42,s202) -> E6 -> Final Benchmark & Top-5 Web 3D"
 }
