@@ -194,18 +194,24 @@ class CenterPointPillars(nn.Module):
 
 
 def centerpoint_loss(hm_logits, reg_pred, hm_gt, reg_gt, reg_mask):
-    """CenterNet Focal Loss + Masked L1 3D Box Loss."""
-    pred_sig = torch.clamp(torch.sigmoid(hm_logits), 1e-4, 1.0 - 1e-4)
-    pos_mask = (hm_gt >= 0.99).float()
-    neg_weights = torch.pow(1.0 - hm_gt, 4.0)
+    """CenterNet Focal Loss + Masked L1 3D Box Loss computed in float32 (AMP float16 safe)."""
+    hm_f32 = hm_logits.float()
+    reg_f32 = reg_pred.float()
+    hm_gt_f32 = hm_gt.float()
+    reg_gt_f32 = reg_gt.float()
+    mask_f32 = reg_mask.float()
+
+    pred_sig = torch.clamp(torch.sigmoid(hm_f32), 1e-4, 1.0 - 1e-4)
+    pos_mask = (hm_gt_f32 >= 0.99).float()
+    neg_weights = torch.pow(1.0 - hm_gt_f32, 4.0)
 
     pos_loss = -torch.log(pred_sig) * torch.pow(1.0 - pred_sig, 2.0) * pos_mask
     neg_loss = -torch.log(1.0 - pred_sig) * torch.pow(pred_sig, 2.0) * neg_weights * (1.0 - pos_mask)
     num_pos = torch.clamp(pos_mask.sum(), min=1.0)
     hm_loss = (pos_loss.sum() + neg_loss.sum()) / num_pos
 
-    mask = reg_mask.unsqueeze(1)
-    l1_loss = (F.l1_loss(reg_pred, reg_gt, reduction="none") * mask).sum() / torch.clamp(mask.sum() * 8.0, min=1.0)
+    mask = mask_f32.unsqueeze(1)
+    l1_loss = (F.l1_loss(reg_f32, reg_gt_f32, reduction="none") * mask).sum() / torch.clamp(mask.sum() * 8.0, min=1.0)
     return hm_loss + 2.0 * l1_loss, float(hm_loss.item()), float(l1_loss.item())
 
 

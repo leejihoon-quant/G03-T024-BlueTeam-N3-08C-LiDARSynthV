@@ -535,6 +535,8 @@ def run_stage_experiment(
                 hm_out, reg_out = model(bev)
                 loss, hm_l, l1_l = centerpoint_loss(hm_out, reg_out, hm, reg, mask)
             scaler.scale(loss).backward()
+            scaler.unscale_(optimizer)
+            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=10.0)
             scaler.step(optimizer)
             scaler.update()
 
