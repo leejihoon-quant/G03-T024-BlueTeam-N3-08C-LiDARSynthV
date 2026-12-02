@@ -1,0 +1,42 @@
+[
+  {
+    "scene_id": "sg_true_rain_1",
+    "vn_gain": 32,
+    "all_gain": 34,
+    "gt_count": 61,
+    "e0": 18,
+    "e5": 50
+  },
+  {
+    "scene_id": "sg_true_rain_2",
+    "vn_gain": 22,
+    "all_gain": 25,
+    "gt_count": 64,
+    "e0": 24,
+    "e5": 50
+  },
+  {
+    "scene_id": "sg_true_rain_3",
+    "vn_gain": 19,
+    "all_gain": 22,
+    "gt_count": 60,
+    "e0": 27,
+    "e5": 50
+  },
+  {
+    "scene_id": "sg_true_rain_4",
+    "vn_gain": 16,
+    "all_gain": 18,
+    "gt_count": 64,
+    "e0": 23,
+    "e5": 41
+  },
+  {
+    "scene_id": "sg_true_rain_5",
+    "vn_gain": 14,
+    "all_gain": 13,
+    "gt_count": 57,
+    "e0": 16,
+    "e5": 33
+  }
+]

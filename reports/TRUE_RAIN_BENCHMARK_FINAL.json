@@ -1,0 +1,370 @@
+{
+  "E0_s42": {
+    "clear": {
+      "AP_car": 35.28,
+      "AP_motorbike": 1.55,
+      "AP_pedestrian": 10.7,
+      "mAP": 15.84
+    },
+    "all_true_rain": {
+      "AP_car": 31.08,
+      "AP_motorbike": 0.32,
+      "AP_pedestrian": 9.2,
+      "mAP": 13.53
+    },
+    "all_true_rain_by_range": {
+      "0_15m": {
+        "AP_car": 73.28,
+        "AP_motorbike": 0.92,
+        "AP_pedestrian": 20.45,
+        "mAP": 31.55
+      },
+      "15_30m": {
+        "AP_car": 34.82,
+        "AP_motorbike": 0.39,
+        "AP_pedestrian": 10.07,
+        "mAP": 15.09
+      },
+      "30_48m": {
+        "AP_car": 6.46,
+        "AP_motorbike": 0.0,
+        "AP_pedestrian": 2.55,
+        "mAP": 3.0
+      }
+    },
+    "sg_true_rain": {
+      "AP_car": 39.15,
+      "AP_motorbike": 1.01,
+      "AP_pedestrian": 7.49,
+      "mAP": 15.88
+    },
+    "night_dry": {
+      "AP_car": 35.97,
+      "AP_motorbike": 3.2,
+      "AP_pedestrian": 5.13,
+      "mAP": 14.77
+    }
+  },
+  "E1_s42": {
+    "clear": {
+      "AP_car": 54.12,
+      "AP_motorbike": 6.76,
+      "AP_pedestrian": 24.04,
+      "mAP": 28.31
+    },
+    "all_true_rain": {
+      "AP_car": 45.1,
+      "AP_motorbike": 3.67,
+      "AP_pedestrian": 22.27,
+      "mAP": 23.68
+    },
+    "all_true_rain_by_range": {
+      "0_15m": {
+        "AP_car": 89.63,
+        "AP_motorbike": 8.36,
+        "AP_pedestrian": 44.95,
+        "mAP": 47.65
+      },
+      "15_30m": {
+        "AP_car": 59.53,
+        "AP_motorbike": 2.66,
+        "AP_pedestrian": 22.9,
+        "mAP": 28.36
+      },
+      "30_48m": {
+        "AP_car": 9.02,
+        "AP_motorbike": 0.0,
+        "AP_pedestrian": 2.83,
+        "mAP": 3.95
+      }
+    },
+    "sg_true_rain": {
+      "AP_car": 55.03,
+      "AP_motorbike": 5.06,
+      "AP_pedestrian": 17.87,
+      "mAP": 25.99
+    },
+    "night_dry": {
+      "AP_car": 54.7,
+      "AP_motorbike": 13.55,
+      "AP_pedestrian": 14.01,
+      "mAP": 27.42
+    }
+  },
+  "E1_s102": {
+    "clear": {
+      "AP_car": 58.97,
+      "AP_motorbike": 5.08,
+      "AP_pedestrian": 25.64,
+      "mAP": 29.9
+    },
+    "all_true_rain": {
+      "AP_car": 49.83,
+      "AP_motorbike": 1.6,
+      "AP_pedestrian": 21.75,
+      "mAP": 24.39
+    },
+    "all_true_rain_by_range": {
+      "0_15m": {
+        "AP_car": 91.24,
+        "AP_motorbike": 5.15,
+        "AP_pedestrian": 42.47,
+        "mAP": 46.28
+      },
+      "15_30m": {
+        "AP_car": 59.06,
+        "AP_motorbike": 0.38,
+        "AP_pedestrian": 22.9,
+        "mAP": 27.44
+      },
+      "30_48m": {
+        "AP_car": 16.35,
+        "AP_motorbike": 0.07,
+        "AP_pedestrian": 3.94,
+        "mAP": 6.79
+      }
+    },
+    "sg_true_rain": {
+      "AP_car": 59.84,
+      "AP_motorbike": 2.79,
+      "AP_pedestrian": 20.97,
+      "mAP": 27.87
+    },
+    "night_dry": {
+      "AP_car": 57.87,
+      "AP_motorbike": 8.18,
+      "AP_pedestrian": 15.7,
+      "mAP": 27.25
+    }
+  },
+  "E2_s42": {
+    "clear": {
+      "AP_car": 55.97,
+      "AP_motorbike": 5.4,
+      "AP_pedestrian": 24.05,
+      "mAP": 28.48
+    },
+    "all_true_rain": {
+      "AP_car": 48.9,
+      "AP_motorbike": 3.91,
+      "AP_pedestrian": 22.98,
+      "mAP": 25.26
+    },
+    "all_true_rain_by_range": {
+      "0_15m": {
+        "AP_car": 90.4,
+        "AP_motorbike": 9.19,
+        "AP_pedestrian": 45.56,
+        "mAP": 48.39
+      },
+      "15_30m": {
+        "AP_car": 61.26,
+        "AP_motorbike": 2.12,
+        "AP_pedestrian": 22.92,
+        "mAP": 28.77
+      },
+      "30_48m": {
+        "AP_car": 14.88,
+        "AP_motorbike": 0.0,
+        "AP_pedestrian": 4.15,
+        "mAP": 6.34
+      }
+    },
+    "sg_true_rain": {
+      "AP_car": 59.17,
+      "AP_motorbike": 6.02,
+      "AP_pedestrian": 17.34,
+      "mAP": 27.51
+    },
+    "night_dry": {
+      "AP_car": 56.26,
+      "AP_motorbike": 16.88,
+      "AP_pedestrian": 15.75,
+      "mAP": 29.63
+    }
+  },
+  "E3_s42": {
+    "clear": {
+      "AP_car": 51.22,
+      "AP_motorbike": 4.11,
+      "AP_pedestrian": 22.11,
+      "mAP": 25.81
+    },
+    "all_true_rain": {
+      "AP_car": 44.26,
+      "AP_motorbike": 2.57,
+      "AP_pedestrian": 18.28,
+      "mAP": 21.7
+    },
+    "all_true_rain_by_range": {
+      "0_15m": {
+        "AP_car": 91.01,
+        "AP_motorbike": 6.56,
+        "AP_pedestrian": 34.9,
+        "mAP": 44.16
+      },
+      "15_30m": {
+        "AP_car": 56.59,
+        "AP_motorbike": 0.96,
+        "AP_pedestrian": 20.33,
+        "mAP": 25.96
+      },
+      "30_48m": {
+        "AP_car": 7.8,
+        "AP_motorbike": 0.0,
+        "AP_pedestrian": 2.28,
+        "mAP": 3.36
+      }
+    },
+    "sg_true_rain": {
+      "AP_car": 52.54,
+      "AP_motorbike": 5.87,
+      "AP_pedestrian": 16.86,
+      "mAP": 25.09
+    },
+    "night_dry": {
+      "AP_car": 51.71,
+      "AP_motorbike": 10.04,
+      "AP_pedestrian": 15.74,
+      "mAP": 25.83
+    }
+  },
+  "E5_s42": {
+    "clear": {
+      "AP_car": 54.99,
+      "AP_motorbike": 7.31,
+      "AP_pedestrian": 25.74,
+      "mAP": 29.35
+    },
+    "all_true_rain": {
+      "AP_car": 46.34,
+      "AP_motorbike": 4.49,
+      "AP_pedestrian": 24.03,
+      "mAP": 24.95
+    },
+    "all_true_rain_by_range": {
+      "0_15m": {
+        "AP_car": 93.06,
+        "AP_motorbike": 10.55,
+        "AP_pedestrian": 44.38,
+        "mAP": 49.33
+      },
+      "15_30m": {
+        "AP_car": 55.8,
+        "AP_motorbike": 2.41,
+        "AP_pedestrian": 25.98,
+        "mAP": 28.06
+      },
+      "30_48m": {
+        "AP_car": 9.81,
+        "AP_motorbike": 0.0,
+        "AP_pedestrian": 4.89,
+        "mAP": 4.9
+      }
+    },
+    "sg_true_rain": {
+      "AP_car": 54.01,
+      "AP_motorbike": 10.13,
+      "AP_pedestrian": 18.56,
+      "mAP": 27.56
+    },
+    "night_dry": {
+      "AP_car": 53.35,
+      "AP_motorbike": 10.5,
+      "AP_pedestrian": 17.5,
+      "mAP": 27.12
+    }
+  },
+  "E5_s202": {
+    "clear": {
+      "AP_car": 50.67,
+      "AP_motorbike": 7.29,
+      "AP_pedestrian": 22.31,
+      "mAP": 26.76
+    },
+    "all_true_rain": {
+      "AP_car": 39.85,
+      "AP_motorbike": 3.66,
+      "AP_pedestrian": 20.46,
+      "mAP": 21.32
+    },
+    "all_true_rain_by_range": {
+      "0_15m": {
+        "AP_car": 90.23,
+        "AP_motorbike": 10.72,
+        "AP_pedestrian": 46.41,
+        "mAP": 49.12
+      },
+      "15_30m": {
+        "AP_car": 44.44,
+        "AP_motorbike": 1.13,
+        "AP_pedestrian": 22.81,
+        "mAP": 22.79
+      },
+      "30_48m": {
+        "AP_car": 7.18,
+        "AP_motorbike": 0.0,
+        "AP_pedestrian": 3.78,
+        "mAP": 3.65
+      }
+    },
+    "sg_true_rain": {
+      "AP_car": 47.7,
+      "AP_motorbike": 8.5,
+      "AP_pedestrian": 16.92,
+      "mAP": 24.37
+    },
+    "night_dry": {
+      "AP_car": 51.41,
+      "AP_motorbike": 12.91,
+      "AP_pedestrian": 14.4,
+      "mAP": 26.24
+    }
+  },
+  "E5_v2_s42": {
+    "clear": {
+      "AP_car": 54.73,
+      "AP_motorbike": 5.84,
+      "AP_pedestrian": 25.97,
+      "mAP": 28.84
+    },
+    "all_true_rain": {
+      "AP_car": 47.72,
+      "AP_motorbike": 4.45,
+      "AP_pedestrian": 23.72,
+      "mAP": 25.3
+    },
+    "all_true_rain_by_range": {
+      "0_15m": {
+        "AP_car": 90.96,
+        "AP_motorbike": 11.84,
+        "AP_pedestrian": 43.61,
+        "mAP": 48.81
+      },
+      "15_30m": {
+        "AP_car": 58.12,
+        "AP_motorbike": 1.62,
+        "AP_pedestrian": 23.73,
+        "mAP": 27.82
+      },
+      "30_48m": {
+        "AP_car": 13.9,
+        "AP_motorbike": 2.64,
+        "AP_pedestrian": 6.36,
+        "mAP": 7.63
+      }
+    },
+    "sg_true_rain": {
+      "AP_car": 55.45,
+      "AP_motorbike": 9.29,
+      "AP_pedestrian": 20.34,
+      "mAP": 28.36
+    },
+    "night_dry": {
+      "AP_car": 54.45,
+      "AP_motorbike": 7.61,
+      "AP_pedestrian": 18.64,
+      "mAP": 26.9
+    }
+  }
+}

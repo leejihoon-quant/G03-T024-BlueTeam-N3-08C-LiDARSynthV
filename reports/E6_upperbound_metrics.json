@@ -1,0 +1,161 @@
+{
+  "run_tag": "E6_upperbound",
+  "experiment": "E6",
+  "seed": 202,
+  "gpu": "Tesla T4",
+  "epochs": 15,
+  "elapsed_minutes": 18.77,
+  "test_clear": {
+    "AP_car": 60.21,
+    "AP_motorbike": 7.11,
+    "AP_pedestrian": 25.99,
+    "mAP": 31.1
+  },
+  "test_clear_by_range": {
+    "0_15m": {
+      "AP_car": 90.69,
+      "AP_motorbike": 21.76,
+      "AP_pedestrian": 38.02,
+      "mAP": 50.16
+    },
+    "15_30m": {
+      "AP_car": 73.93,
+      "AP_motorbike": 4.41,
+      "AP_pedestrian": 29.7,
+      "mAP": 36.01
+    },
+    "30_48m": {
+      "AP_car": 34.45,
+      "AP_motorbike": 0.71,
+      "AP_pedestrian": 13.24,
+      "mAP": 16.13
+    }
+  },
+  "test_rain": {
+    "AP_car": 59.71,
+    "AP_motorbike": 12.78,
+    "AP_pedestrian": 21.01,
+    "mAP": 31.17
+  },
+  "test_rain_by_range": {
+    "0_15m": {
+      "AP_car": 91.28,
+      "AP_motorbike": 21.47,
+      "AP_pedestrian": 32.19,
+      "mAP": 48.31
+    },
+    "15_30m": {
+      "AP_car": 66.19,
+      "AP_motorbike": 12.28,
+      "AP_pedestrian": 24.29,
+      "mAP": 34.26
+    },
+    "30_48m": {
+      "AP_car": 29.23,
+      "AP_motorbike": 0.5,
+      "AP_pedestrian": 5.93,
+      "mAP": 11.89
+    }
+  },
+  "weather_calib": {
+    "alpha_scale": 0.2,
+    "backscatter_scale": 0.1,
+    "wet_road_level": 0.9,
+    "js_intensity": 0.0164,
+    "js_range": 0.0004,
+    "combined_js": 0.01,
+    "avg_points": 27645.7
+  },
+  "loss_history": [
+    {
+      "epoch": 1,
+      "loss": 1.2193,
+      "hm": 0.8196,
+      "l1": 0.1999
+    },
+    {
+      "epoch": 2,
+      "loss": 1.1874,
+      "hm": 0.7953,
+      "l1": 0.1961
+    },
+    {
+      "epoch": 3,
+      "loss": 1.1859,
+      "hm": 0.7926,
+      "l1": 0.1967
+    },
+    {
+      "epoch": 4,
+      "loss": 1.1673,
+      "hm": 0.779,
+      "l1": 0.1941
+    },
+    {
+      "epoch": 5,
+      "loss": 1.1681,
+      "hm": 0.7803,
+      "l1": 0.1939
+    },
+    {
+      "epoch": 6,
+      "loss": 1.1444,
+      "hm": 0.7622,
+      "l1": 0.1911
+    },
+    {
+      "epoch": 7,
+      "loss": 1.1323,
+      "hm": 0.7521,
+      "l1": 0.1901
+    },
+    {
+      "epoch": 8,
+      "loss": 1.1247,
+      "hm": 0.746,
+      "l1": 0.1894
+    },
+    {
+      "epoch": 9,
+      "loss": 1.1101,
+      "hm": 0.7341,
+      "l1": 0.188
+    },
+    {
+      "epoch": 10,
+      "loss": 1.0925,
+      "hm": 0.7216,
+      "l1": 0.1855
+    },
+    {
+      "epoch": 11,
+      "loss": 1.0851,
+      "hm": 0.7165,
+      "l1": 0.1843
+    },
+    {
+      "epoch": 12,
+      "loss": 1.0845,
+      "hm": 0.7149,
+      "l1": 0.1848
+    },
+    {
+      "epoch": 13,
+      "loss": 1.0807,
+      "hm": 0.7128,
+      "l1": 0.184
+    },
+    {
+      "epoch": 14,
+      "loss": 1.0808,
+      "hm": 0.7115,
+      "l1": 0.1846
+    },
+    {
+      "epoch": 15,
+      "loss": 1.0731,
+      "hm": 0.7054,
+      "l1": 0.1839
+    }
+  ]
+}

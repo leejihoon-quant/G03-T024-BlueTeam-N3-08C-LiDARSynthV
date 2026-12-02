@@ -1,0 +1,65 @@
+{
+  "real_avg_pts": 34716.8,
+  "e2": {
+    "js_int": 0.06803,
+    "js_rng": 0.00845,
+    "combined": 0.0442
+  },
+  "best_physics": {
+    "alpha_scale": 0.2,
+    "backscatter_scale": 0.1,
+    "wet_road_level": 0.9,
+    "js_intensity": 0.0164,
+    "js_range": 0.0004,
+    "combined_js": 0.01,
+    "avg_points": 27645.7
+  },
+  "improvement_vs_e2_pct": 77.38,
+  "top5": [
+    {
+      "alpha_scale": 0.2,
+      "backscatter_scale": 0.1,
+      "wet_road_level": 0.9,
+      "js_intensity": 0.0164,
+      "js_range": 0.0004,
+      "combined_js": 0.01,
+      "avg_points": 27645.7
+    },
+    {
+      "alpha_scale": 0.2,
+      "backscatter_scale": 0.25,
+      "wet_road_level": 0.9,
+      "js_intensity": 0.01656,
+      "js_range": 0.00041,
+      "combined_js": 0.0101,
+      "avg_points": 27708.7
+    },
+    {
+      "alpha_scale": 0.2,
+      "backscatter_scale": 0.5,
+      "wet_road_level": 0.9,
+      "js_intensity": 0.01683,
+      "js_range": 0.00041,
+      "combined_js": 0.01026,
+      "avg_points": 27813.7
+    },
+    {
+      "alpha_scale": 0.35,
+      "backscatter_scale": 0.1,
+      "wet_road_level": 0.9,
+      "js_intensity": 0.01514,
+      "js_range": 0.00545,
+      "combined_js": 0.01126,
+      "avg_points": 25239.3
+    },
+    {
+      "alpha_scale": 0.35,
+      "backscatter_scale": 0.25,
+      "wet_road_level": 0.9,
+      "js_intensity": 0.01531,
+      "js_range": 0.00543,
+      "combined_js": 0.01135,
+      "avg_points": 25302.3
+    }
+  ]
+}
