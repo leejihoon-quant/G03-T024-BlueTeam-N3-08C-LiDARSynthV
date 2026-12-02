@@ -28,10 +28,12 @@ import numpy as np
 
 @dataclass
 class WeatherParams:
-    rain_rate_mm_h: float = 30.0  # Tropical Vietnam rain: 0 (clear) to 60 (monsoon downpour)
-    wet_road_level: float = 0.7   # 0.0 (dry) to 1.0 (flooded/mirror-like)
-    enable_spray: bool = True     # Tire spray behind moving vehicles
+    rain_rate_mm_h: float = 30.0    # Tropical Vietnam rain: 0 (clear) to 60 (monsoon downpour)
+    wet_road_level: float = 0.7     # 0.0 (dry) to 1.0 (flooded/mirror-like)
+    enable_spray: bool = True       # Tire spray behind moving vehicles
     sensor_max_range: float = 75.0
+    alpha_scale: float = 0.45       # Sensor-calibrated attenuation multiplier (tuned by NB2 on real rain)
+    backscatter_scale: float = 0.5  # Sensor-calibrated near-field droplet density multiplier
     seed: int = 42
 
 
@@ -172,17 +174,17 @@ def simulate_tropical_rain(
     lbl = point_labels.copy().astype(np.int8)
     dist = np.linalg.norm(pts[:, :3], axis=1) + 1e-6
 
-    # 1. Beer-Lambert Atmospheric Attenuation: alpha = 0.008 * R_r^0.6 (Rasshofer / LISA empirical fit)
+    # 1. Beer-Lambert Atmospheric Attenuation: alpha = alpha_scale * 0.0085 * R_r^0.63
     r_rate = max(0.0, params.rain_rate_mm_h)
-    alpha = 0.0085 * (r_rate ** 0.63) if r_rate > 0 else 0.0
+    alpha = params.alpha_scale * 0.0085 * (r_rate ** 0.63) if r_rate > 0 else 0.0
     transmittance = np.exp(-2.0 * alpha * dist)
 
     # Attenuate intensity
     pts[:, 3] = np.clip(pts[:, 3] * transmittance, 0.01, 1.0)
 
     # Drop distant / low-return rays below sensor noise floor
-    noise_floor = 0.035 + 0.0012 * r_rate
-    received_power = pts[:, 3] / (1.0 + 0.0008 * dist * dist)
+    noise_floor = 0.02 + 0.0006 * r_rate * params.alpha_scale
+    received_power = pts[:, 3] / (1.0 + 0.0005 * dist * dist)
     keep_attenuation = (received_power > noise_floor) | (rng_gen.random(n_pts) < transmittance)
 
     # 2. Wet-Road Specular Reflection (intensity drop + road raydrop)
@@ -208,8 +210,8 @@ def simulate_tropical_rain(
     extra_pts = []
     extra_lbl = []
 
-    if r_rate > 1.0:
-        n_backscatter = int(min(1800, 18 * r_rate))
+    if r_rate > 1.0 and params.backscatter_scale > 0.0:
+        n_backscatter = int(min(1500, 14 * r_rate * params.backscatter_scale))
         bs_dist = rng_gen.exponential(scale=7.5, size=n_backscatter) + 1.2
         bs_dist = np.clip(bs_dist, 1.2, 24.0)
         bs_azim = rng_gen.uniform(-np.pi, np.pi, size=n_backscatter)
