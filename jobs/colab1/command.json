@@ -1,0 +1,6 @@
+{
+  "job_id": 1,
+  "action": "run",
+  "script": "jobs/colab1/task.py",
+  "note": "Download nuScenes-mini + run real Singapore physics pipeline"
+}
