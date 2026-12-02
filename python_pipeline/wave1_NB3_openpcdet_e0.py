@@ -71,55 +71,20 @@ class NuScenesMiniPillarDataset(Dataset):
         )
 
 
-def load_scenes_samples(nusc, dataroot: Path, scenes):
-    from pyquaternion import Quaternion
-
+def load_scenes_samples(nusc, scenes):
     out = []
     for sc in scenes:
         tok = sc["first_sample_token"]
         while tok:
-            sample = nusc.get("sample", tok)
-            sd = nusc.get("sample_data", sample["data"]["LIDAR_TOP"])
-            lp = dataroot / sd["filename"]
-            if lp.exists():
-                raw = np.fromfile(lp, dtype=np.float32).reshape(-1, 5)
-                pts = raw[:, :4].copy()
-                pts[:, 3] = np.clip(pts[:, 3] / 255.0, 0.0, 1.0)
-                cs = nusc.get("calibrated_sensor", sd["calibrated_sensor_token"])
-                ego = nusc.get("ego_pose", sd["ego_pose_token"])
-                boxes = []
-                for ann_tok in sample["anns"]:
-                    ann = nusc.get("sample_annotation", ann_tok)
-                    vn_cls = VN_CLASS_MAP.get(ann["category_name"])
-                    if vn_cls is None:
-                        continue
-                    center = np.array(ann["translation"]) - np.array(ego["translation"])
-                    center = Quaternion(ego["rotation"]).inverse.rotate(center)
-                    center = center - np.array(cs["translation"])
-                    center = Quaternion(cs["rotation"]).inverse.rotate(center)
-                    if abs(center[0]) > 47.0 or abs(center[1]) > 47.0:
-                        continue
-                    w, l, h = ann["size"]
-                    rot = Quaternion(cs["rotation"]).inverse * Quaternion(ego["rotation"]).inverse * Quaternion(ann["rotation"])
-                    boxes.append({
-                        "id": ann_tok[:8],
-                        "class": vn_cls,
-                        "cx": float(center[0]),
-                        "cy": float(center[1]),
-                        "cz": float(center[2]),
-                        "dx": float(l),
-                        "dy": float(w),
-                        "dz": float(h),
-                        "yaw": float(rot.yaw_pitch_roll[0]),
-                    })
-                out.append((pts, boxes))
-            tok = sample["next"]
+            res = nusc.load_lidar_and_boxes(tok, VN_CLASS_MAP, max_xy=47.0)
+            if res is not None:
+                out.append(res)
+            tok = nusc.samples[tok]["next"]
     return out
 
 
 def main():
-    print("=== [LiDARSynthV · NB3] Pure-PyTorch CenterPoint-Pillars E0 Baseline ===", flush=True)
-    sh("pip install -q nuscenes-devkit pyquaternion")
+    print("=== [LiDARSynthV · NB3] Pure-PyTorch CenterPoint-Pillars E0 Baseline (Zero-Pip) ===", flush=True)
     CKPT_DIR.mkdir(parents=True, exist_ok=True)
     DATA_MINI_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -135,7 +100,7 @@ def main():
             sh(f"wget -q --show-progress '{NUSCENES_MINI_URL}' -O '{tmp}'")
             sh(f"tar -xzf '{tmp}' -C '{DATA_MINI_DIR}'")
 
-    from nuscenes.nuscenes import NuScenes
+    from fast_nuscenes import FastNuScenes
     from centerpoint_pillars import (
         CenterPointPillars,
         centerpoint_loss,
@@ -144,18 +109,18 @@ def main():
         voxelize_pillars_numpy,
     )
 
-    nusc = NuScenes(version="v1.0-mini", dataroot=str(DATA_MINI_DIR), verbose=False)
+    nusc = FastNuScenes(DATA_MINI_DIR, version="v1.0-mini")
     train_clear_scenes = []
     test_rain_night_scenes = []
-    for sc in nusc.scene:
+    for sc in nusc.scenes:
         desc = sc["description"].lower()
         if "rain" in desc or "night" in desc:
             test_rain_night_scenes.append(sc)
         else:
             train_clear_scenes.append(sc)
 
-    train_data = load_scenes_samples(nusc, DATA_MINI_DIR, train_clear_scenes)
-    test_data = load_scenes_samples(nusc, DATA_MINI_DIR, test_rain_night_scenes)
+    train_data = load_scenes_samples(nusc, train_clear_scenes)
+    test_data = load_scenes_samples(nusc, test_rain_night_scenes)
     print(f"[NB3] Loaded frames -> Train Clear: {len(train_data)} | Test Rain/Night: {len(test_data)}", flush=True)
 
     train_loader = DataLoader(NuScenesMiniPillarDataset(train_data), batch_size=8, shuffle=True, num_workers=2)

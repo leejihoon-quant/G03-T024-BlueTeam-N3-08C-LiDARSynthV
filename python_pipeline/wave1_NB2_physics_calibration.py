@@ -71,8 +71,7 @@ def naive_random_noise_e2(pts: np.ndarray, drop_ratio: float = 0.35, n_noise: in
 
 
 def main():
-    print("=== [LiDARSynthV · NB2] Physics Calibration & Sim-to-Real Audit ===", flush=True)
-    sh("pip install -q nuscenes-devkit pyquaternion")
+    print("=== [LiDARSynthV · NB2] Physics Calibration & Sim-to-Real Audit (Zero-Pip FastLoader) ===", flush=True)
     CALIB_DIR.mkdir(parents=True, exist_ok=True)
     DATA_MINI_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -85,15 +84,15 @@ def main():
             sh(f"wget -q --show-progress '{NUSCENES_MINI_URL}' -O '{tmp}'")
             sh(f"tar -xzf '{tmp}' -C '{DATA_MINI_DIR}'")
 
-    from nuscenes.nuscenes import NuScenes
+    from fast_nuscenes import FastNuScenes
     from physics_engine import WeatherParams, simulate_tropical_rain
 
-    nusc = NuScenes(version="v1.0-mini", dataroot=str(DATA_MINI_DIR), verbose=False)
+    nusc = FastNuScenes(DATA_MINI_DIR, version="v1.0-mini")
 
     clear_scans = []
     real_rain_scans = []
-    for sc in nusc.scene:
-        loc = nusc.get("log", sc["log_token"])["location"].lower()
+    for sc in nusc.scenes:
+        loc = nusc.get_scene_location(sc).lower()
         desc = sc["description"].lower()
         if "singapore" not in loc:
             continue
@@ -101,16 +100,14 @@ def main():
         tok = sc["first_sample_token"]
         count = 0
         while tok and count < 12:
-            sample = nusc.get("sample", tok)
-            sd = nusc.get("sample_data", sample["data"]["LIDAR_TOP"])
-            raw = np.fromfile(DATA_MINI_DIR / sd["filename"], dtype=np.float32).reshape(-1, 5)
-            pts = raw[:, :4].copy()
-            pts[:, 3] = np.clip(pts[:, 3] / 255.0, 0.0, 1.0)
-            if is_rain:
-                real_rain_scans.append(pts)
-            else:
-                clear_scans.append(pts)
-            tok = sample["next"]
+            res = nusc.load_lidar_and_boxes(tok, {})
+            if res is not None:
+                pts, _ = res
+                if is_rain:
+                    real_rain_scans.append(pts)
+                else:
+                    clear_scans.append(pts)
+            tok = nusc.samples[tok]["next"]
             count += 1
 
     print(f"[NB2] Loaded Singapore scans -> Clear: {len(clear_scans)} | Real Rain/Wet: {len(real_rain_scans)}", flush=True)
