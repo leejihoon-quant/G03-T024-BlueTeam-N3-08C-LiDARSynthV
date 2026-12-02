@@ -1,6 +1,6 @@
 {
-  "job_id": 2,
+  "job_id": 3,
   "action": "run",
   "script": "jobs/NB1/task.py",
-  "note": "Wave 1 NB1 (Job #2): Build splits + Real VN Object Bank via FastNuScenes"
+  "note": "NB1: Download Real Rain/Night Singapore parts 09-10 + unlock Wave 2"
 }
