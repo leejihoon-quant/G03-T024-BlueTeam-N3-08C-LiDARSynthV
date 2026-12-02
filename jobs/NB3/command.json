@@ -1,0 +1,6 @@
+{
+  "job_id": 1,
+  "action": "run",
+  "script": "jobs/NB3/task.py",
+  "note": "Wave 1 NB3: Compile OpenPCDet + verify nuScenes infos"
+}
