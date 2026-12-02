@@ -1,0 +1,9 @@
+{
+  "worker_id": "NB6",
+  "state": "RUNNING",
+  "job_id": 2,
+  "exit_code": null,
+  "note": "NB6 Final: E5 seed202 -> E6 Upper-Bound -> Master Table & Top-5 Web 3D",
+  "gpu": "Tesla T4, 0 %, 3 MiB, 15360 MiB",
+  "updated_at": "2026-12-02 11:29:37 UTC"
+}
