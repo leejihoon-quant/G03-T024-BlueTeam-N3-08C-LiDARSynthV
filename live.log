@@ -1,0 +1,172 @@
+=== [LiDARSynthV · Job #1] Booting nuScenes-mini Real Data Pipeline ===
+$ pip install -q nuscenes-devkit pyquaternion tqdm
+ERROR: pip's dependency resolver does not currently take into account all the packages that are installed. This behaviour is the source of the following dependency conflicts.
+xarray-einstats 0.11.0 requires numpy>=2.0, but you have numpy 1.26.4 which is incompatible.
+pointpats 2.5.5 requires shapely>=2.1, but you have shapely 2.0.7 which is incompatible.
+jax 0.11.1 requires numpy>=2.1, but you have numpy 1.26.4 which is incompatible.
+jaxlib 0.11.1 requires numpy>=2.0, but you have numpy 1.26.4 which is incompatible.
+tifffile 2026.10.15 requires numpy>=2.1, but you have numpy 1.26.4 which is incompatible.
+pytensor 2.38.3 requires numpy>=2.0, but you have numpy 1.26.4 which is incompatible.
+cupy-cuda13x 14.0.1 requires numpy<2.6,>=2.0, but you have numpy 1.26.4 which is incompatible.
+opencv-python 5.0.0.93 requires numpy>=2; python_version >= "3.9", but you have numpy 1.26.4 which is incompatible.
+tobler 0.14.0 requires numpy>=2.0, but you have numpy 1.26.4 which is incompatible.
+dm-tree 0.1.10 requires numpy>=2.1.0; python_version >= "3.13", but you have numpy 1.26.4 which is incompatible.
+rasterio 1.5.2 requires numpy>=2, but you have numpy 1.26.4 which is incompatible.
+geopandas 1.2.0 requires numpy>=2, but you have numpy 1.26.4 which is incompatible.
+geopandas 1.2.0 requires shapely>=2.1.0, but you have shapely 2.0.7 which is incompatible.
+shap 0.54.1 requires numpy>=2, but you have numpy 1.26.4 which is incompatible.
+opencv-contrib-python 4.14.0.94 requires numpy>=2; python_version >= "3.9", but you have numpy 1.26.4 which is incompatible.
+esda 2.9.0 requires shapely>=2.1, but you have shapely 2.0.7 which is incompatible.
+spopt 0.7.0 requires shapely>=2.1.0, but you have shapely 2.0.7 which is incompatible.
+ml-dtypes 0.6.0 requires numpy>=2.0.0, but you have numpy 1.26.4 which is incompatible.
+ml-dtypes 0.6.0 requires numpy>=2.1.0; python_version >= "3.13", but you have numpy 1.26.4 which is incompatible.
+[Downloading] https://d36yt3mvayqw5m.cloudfront.net/public/v1.0/v1.0-mini.tgz (~4 GB) ...
+$ wget -q --show-progress --progress=dot:giga 'https://d36yt3mvayqw5m.cloudfront.net/public/v1.0/v1.0-mini.tgz' -O '/content/v1.0-mini.tgz'
+
+     0K ........ ........ ........ ........  0%  443M 9s
+ 32768K ........ ........ ........ ........  1%  524M 8s
+ 65536K ........ ........ ........ ........  2%  418M 8s
+ 98304K ........ ........ ........ ........  3%  318M 9s
+131072K ........ ........ ........ ........  4%  337M 10s
+163840K ........ ........ ........ ........  4%  411M 10s
+196608K ........ ........ ........ ........  5%  504M 9s
+229376K ........ ........ ........ ........  6%  411M 9s
+262144K ........ ........ ........ ........  7%  460M 9s
+294912K ........ ........ ........ ........  8%  423M 9s
+327680K ........ ........ ........ ........  8%  486M 9s
+360448K ........ ........ ........ ........  9%  208M 9s
+393216K ........ ........ ........ ........ 10%  242M 10s
+425984K ........ ........ ........ ........ 11%  263M 10s
+458752K ........ ........ ........ ........ 12%  237M 10s
+491520K ........ ........ ........ ........ 12%  247M 10s
+524288K ........ ........ ........ ........ 13%  241M 10s
+557056K ........ ........ ........ ........ 14% 14.8M 22s
+589824K ........ ........ ........ ........ 15%  494M 21s
+622592K ........ ........ ........ ........ 16%  525M 20s
+655360K ........ ........ ........ ........ 16%  521M 20s
+688128K ........ ........ ........ ........ 17%  243M 19s
+720896K ........ ........ ........ ........ 18%  291M 19s
+753664K ........ ........ ........ ........ 19%  350M 18s
+786432K ........ ........ ........ ........ 20%  333M 18s
+819200K ........ ........ ........ ........ 20%  159M 17s
+851968K ........ ........ ........ ........ 21%  244M 17s
+884736K ........ ........ ........ ........ 22%  230M 17s
+917504K ........ ........ ........ ........ 23%  237M 17s
+950272K ........ ........ ........ ........ 24%  258M 16s
+983040K ........ ........ ........ ........ 24%  259M 16s
+1015808K ........ ........ ........ ........ 25%  203M 16s
+1048576K ........ ........ ........ ........ 26%  239M 15s
+1081344K ........ ........ ........ ........ 27%  258M 15s
+1114112K ........ ........ ........ ........ 28%  244M 15s
+1146880K ........ ........ ........ ........ 28% 15.2M 19s
+1179648K ........ ........ ........ ........ 29%  628M 19s
+1212416K ........ ........ ........ ........ 30%  512M 18s
+1245184K ........ ........ ........ ........ 31%  388M 18s
+1277952K ........ ........ ........ ........ 32%  390M 17s
+1310720K ........ ........ ........ ........ 33%  368M 17s
+1343488K ........ ........ ........ ........ 33%  430M 16s
+1376256K ........ ........ ........ ........ 34%  434M 16s
+1409024K ........ ........ ........ ........ 35%  430M 16s
+1441792K ........ ........ ........ ........ 36%  451M 15s
+1474560K ........ ........ ........ ........ 37%  255M 15s
+1507328K ........ ........ ........ ........ 37%  379M 14s
+1540096K ........ ........ ........ ........ 38%  227M 14s
+1572864K ........ ........ ........ ........ 39%  274M 14s
+1605632K ........ ........ ........ ........ 40%  219M 14s
+1638400K ........ ........ ........ ........ 41%  220M 13s
+1671168K ........ ........ ........ ........ 41%  257M 13s
+1703936K ........ ........ ........ ........ 42%  194M 13s
+1736704K ........ ........ ........ ........ 43%  292M 13s
+1769472K ........ ........ ........ ........ 44%  214M 12s
+1802240K ........ ........ ........ ........ 45% 15.1M 15s
+1835008K ........ ........ ........ ........ 45%  513M 14s
+1867776K ........ ........ ........ ........ 46%  538M 14s
+1900544K ........ ........ ........ ........ 47%  489M 13s
+1933312K ........ ........ ........ ........ 48%  480M 13s
+1966080K ........ ........ ........ ........ 49%  431M 13s
+1998848K ........ ........ ........ ........ 49%  320M 12s
+2031616K ........ ........ ........ ........ 50%  399M 12s
+2064384K ........ ........ ........ ........ 51%  449M 12s
+2097152K ........ ........ ........ ........ 52%  439M 12s
+2129920K ........ ........ ........ ........ 53%  443M 11s
+2162688K ........ ........ ........ ........ 53%  314M 11s
+2195456K ........ ........ ........ ........ 54%  262M 11s
+2228224K ........ ........ ........ ........ 55%  243M 10s
+2260992K ........ ........ ........ ........ 56%  234M 10s
+2293760K ........ ........ ........ ........ 57%  237M 10s
+2326528K ........ ........ ........ ........ 57%  239M 10s
+2359296K ........ ........ ........ ........ 58%  240M 10s
+2392064K ........ ........ ........ ........ 59%  245M 9s
+2424832K ........ ........ ........ ........ 60%  231M 9s
+2457600K ........ ........ ........ ........ 61%  245M 9s
+2490368K ........ ........ ........ ........ 61% 14.8M 10s
+2523136K ........ ........ ........ ........ 62%  502M 10s
+2555904K ........ ........ ........ ........ 63%  517M 9s
+2588672K ........ ........ ........ ........ 64%  491M 9s
+2621440K ........ ........ ........ ........ 65%  438M 9s
+2654208K ........ ........ ........ ........ 66%  287M 9s
+2686976K ........ ........ ........ ........ 66%  266M 8s
+2719744K ........ ........ ........ ........ 67%  251M 8s
+2752512K ........ ........ ........ ........ 68%  305M 8s
+2785280K ........ ........ ........ ........ 69%  292M 8s
+2818048K ........ ........ ........ ........ 70%  312M 7s
+2850816K ........ ........ ........ ........ 70%  348M 7s
+2883584K ........ ........ ........ ........ 71%  347M 7s
+2916352K ........ ........ ........ ........ 72%  431M 7s
+2949120K ........ ........ ........ ........ 73%  268M 6s
+2981888K ........ ........ ........ ........ 74%  286M 6s
+3014656K ........ ........ ........ ........ 74%  261M 6s
+3047424K ........ ........ ........ ........ 75%  266M 6s
+3080192K ........ ........ ........ ........ 76%  102M 6s
+3112960K ........ ........ ........ ........ 77%  320M 5s
+3145728K ........ ........ ........ ........ 78%  318M 5s
+3178496K ........ ........ ........ ........ 78%  336M 5s
+3211264K ........ ........ ........ ........ 79%  315M 5s
+3244032K ........ ........ ........ ........ 80%  319M 5s
+3276800K ........ ........ ........ ........ 81%  198M 4s
+3309568K ........ ........ ........ ........ 82%  262M 4s
+3342336K ........ ........ ........ ........ 82%  298M 4s
+3375104K ........ ........ ........ ........ 83%  193M 4s
+3407872K ........ ........ ........ ........ 84%  249M 4s
+3440640K ........ ........ ........ ........ 85%  284M 3s
+3473408K ........ ........ ........ ........ 86%  261M 3s
+3506176K ........ ........ ........ ........ 86%  229M 3s
+3538944K ........ ........ ........ ........ 87%  194M 3s
+3571712K ........ ........ ........ ........ 88%  255M 3s
+3604480K ........ ........ ........ ........ 89%  225M 2s
+3637248K ........ ........ ........ ........ 90%  246M 2s
+3670016K ........ ........ ........ ........ 90%  220M 2s
+3702784K ........ ........ ........ ........ 91%  249M 2s
+3735552K ........ ........ ........ ........ 92%  269M 2s
+3768320K ........ ........ ........ ........ 93%  234M 1s
+3801088K ........ ........ ........ ........ 94%  281M 1s
+3833856K ........ ........ ........ ........ 94%  268M 1s
+3866624K ........ ........ ........ ........ 95%  186M 1s
+3899392K ........ ........ ........ ........ 96%  252M 1s
+3932160K ........ ........ ........ ........ 97%  290M 1s
+3964928K ........ ........ ........ ........ 98%  261M 0s
+3997696K ........ ........ ........ ........ 99%  227M 0s
+4030464K ........ ........ ........ ........ 99%  251M 0s
+4063232K .......                            100%  228M=22s
+
+[Extracting] Unpacking nuScenes-mini ...
+$ tar -xzf '/content/v1.0-mini.tgz' -C '/content/data/nuscenes'
+[Caching] Copying archive to Google Drive: /content/drive/MyDrive/LiDARSynthV/datasets/v1.0-mini.tgz
+$ cp '/content/v1.0-mini.tgz' '/content/drive/MyDrive/LiDARSynthV/datasets/v1.0-mini.tgz'
+Scene splits in v1.0-mini: {'sg_clear': 3, 'sg_rain': 1, 'sg_night': 2, 'other_clear': 4}
+  - scene-0061 | singapore-onenorth | Parked truck, construction, intersection, turn left, following a van
+  - scene-0103 | boston-seaport | Many peds right, wait for turning car, long bike rack left, cyclist
+  - scene-0553 | boston-seaport | Wait at intersection, bicycle, large truck, peds crossing crosswalk, ped with stroller
+  - scene-0655 | boston-seaport | Parking lot, parked cars, jaywalker, bendy bus, gardening vehicles
+  - scene-0757 | boston-seaport | Arrive at busy intersection, bus, wait at intersection, bicycle, peds
+  - scene-0796 | singapore-queenstown | Scooter, peds on sidewalk, bus, cars, truck, fake construction worker, bicycle, cross intersection, car overtaking us
+  - scene-0916 | singapore-queenstown | Parking lot, bicycle rack, parked bicycles, bus, many peds, parked scooters, parked motorcycle
+  - scene-1077 | singapore-hollandvillage | Night, big street, bus stop, high speed, construction vehicle
+  - scene-1094 | singapore-hollandvillage | Night, after rain, many peds, PMD, ped with bag, jaywalker, truck, scooter
+  - scene-1100 | singapore-hollandvillage | Night, peds in sidewalk, peds cross crosswalk, scooter, PMD, difficult lighting
+Extracted REAL Object Bank: {'motorbike': 40, 'pedestrian': 40, 'car': 40}
+  Exported real_sg_rain_0: 25104 pts | 28 GT boxes
+  Exported real_sg_rain_15: 11957 pts | 28 GT boxes
+  Exported real_sg_rain_35: 7719 pts | 28 GT boxes
+  Exported real_sg_rain_55: 6535 pts | 28 GT boxes
+=== [LiDARSynthV · Job #1] COMPLETED SUCCESSFULLY! ===

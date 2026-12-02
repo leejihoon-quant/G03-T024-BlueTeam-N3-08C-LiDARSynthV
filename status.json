@@ -1,0 +1,9 @@
+{
+  "worker_id": "colab1",
+  "state": "DONE",
+  "job_id": 1,
+  "exit_code": 0,
+  "note": "Download nuScenes-mini + run real Singapore physics pipeline",
+  "gpu": "Tesla T4, 0 %, 0 MiB, 15360 MiB",
+  "updated_at": "2026-12-02 05:02:06 UTC"
+}
