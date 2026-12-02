@@ -1,0 +1,6 @@
+{
+  "job_id": 1,
+  "action": "run",
+  "script": "jobs/NB5/task.py",
+  "note": "NB5: Full E3 Calibrated Tropical Rain (30 ep GPU)"
+}
