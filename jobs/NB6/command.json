@@ -1,0 +1,6 @@
+{
+  "job_id": 1,
+  "action": "run",
+  "script": "jobs/NB6/task.py",
+  "note": "NB6: Full E5 LiDARSynthV (VN Objects + Rain) + Web 3D Export"
+}
