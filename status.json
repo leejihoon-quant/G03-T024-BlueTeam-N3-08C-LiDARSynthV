@@ -1,0 +1,9 @@
+{
+  "worker_id": "NB1",
+  "state": "SHUTDOWN",
+  "job_id": 11,
+  "exit_code": null,
+  "note": "manual shutdown",
+  "gpu": "Tesla T4, 0 %, 0 MiB, 15360 MiB",
+  "updated_at": "2026-12-02 15:01:32 UTC"
+}
