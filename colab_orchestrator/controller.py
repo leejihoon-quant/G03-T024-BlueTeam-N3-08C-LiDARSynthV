@@ -14,7 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-WORKERS = ["colab1", "colab2", "colab3"]
+WORKERS = ["NB1", "NB2", "NB3", "NB4", "NB5", "NB6"]
 
 
 def run(cmd, cwd=None, check=True):
@@ -23,7 +23,7 @@ def run(cmd, cwd=None, check=True):
 
 def cmd_status(repo_dir: Path, tail_lines: int = 20):
     print("=" * 72)
-    print("  VINFAST LIDAR MVP — 3x GOOGLE COLAB PRO LIVE MONITOR")
+    print("  LiDARSynthV (LSV) — 6x GOOGLE COLAB PRO LIVE MONITOR (NB1 -> NB6)")
     print("=" * 72)
     for w in WORKERS:
         branch = f"status/{w}"

@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 # ==================== CONFIG (Set via env vars in Colab cell) ====================
-WORKER_ID = os.environ.get("WORKER_ID", "colab1")            # colab1 | colab2 | colab3
+WORKER_ID = os.environ.get("WORKER_ID", "NB1")               # NB1 | NB2 | NB3 | NB4 | NB5 | NB6
 GITHUB_REPO = os.environ.get("GITHUB_REPO", "")              # e.g. "username/vinfast-lidar-control"
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "")            # Fine-grained PAT (Contents: Read & Write)
 POLL_IDLE_SEC = int(os.environ.get("POLL_IDLE_SEC", "30"))   # Check for new job every 30s when idle
