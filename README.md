@@ -9,8 +9,8 @@
 Yêu cầu: **Node.js >= 18** (`node -v`).
 
 ```bash
-git clone https://github.com/leejihoon-quant/LiDARSynthV---BlueTeam.git
-cd LiDARSynthV---BlueTeam/web_3d_mvp
+git clone https://github.com/leejihoon-quant/G03-T024-BlueTeam-N3-08C-LiDARSynthV.git
+cd G03-T024-BlueTeam-N3-08C-LiDARSynthV/web_3d_mvp
 npm install
 npm run dev
 ```
