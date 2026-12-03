@@ -26,8 +26,6 @@ import { LidarViewport, type CameraSyncState } from '../components/LidarViewport
 import { RoiDashboard } from '../components/RoiDashboard';
 import { AnnotationWorkspace } from '../components/AnnotationWorkspace';
 import { DatasetPanel } from '../components/DatasetPanel';
-import type { PrelabelSettings } from '../components/PrelabelPopover';
-import { DEFAULT_PRELABEL_URL, PRELABEL_URL_KEY, mergeProposals, runTransFusion } from '../lib/prelabel';
 import {
   type BinLayout,
   type ForwardAxis,
@@ -41,7 +39,8 @@ import {
 } from '../lib/pointCloudIO';
 import { REAL_DEMO_SCENES } from '../data/realMetrics';
 import { LangToggle, useI18n } from '../i18n';
-import { autoLabelScene, bevOverlap, classColor, findFreePlacement, getGround, matchDetections } from '../lib/geometry';
+import { bevOverlap, classColor, findFreePlacement, getGround, matchDetections } from '../lib/geometry';
+import { DEFAULT_AUTO_LABEL, autoLabelScene } from '../lib/autoLabel';
 import {
   buildCloud,
   DEFAULT_WEATHER,
@@ -117,18 +116,15 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ initialTab = 'sp
   const [datasetBusy, setDatasetBusy] = useState<string>('');
   const [datasetMsg, setDatasetMsg] = useState<string>('');
   const [dragOver, setDragOver] = useState<boolean>(false);
-  const [prelabel, setPrelabel] = useState<PrelabelSettings>(() => ({
-    url: localStorage.getItem(PRELABEL_URL_KEY) || DEFAULT_PRELABEL_URL,
-    threshold: Number(localStorage.getItem('lidarsynthv.prelabelThr')) || 0.3,
-    onRain: false,
-  }));
-  const updatePrelabel = useCallback((patch: Partial<PrelabelSettings>) => {
-    setPrelabel((p) => {
-      const n = { ...p, ...patch };
-      localStorage.setItem(PRELABEL_URL_KEY, n.url);
-      localStorage.setItem('lidarsynthv.prelabelThr', String(n.threshold));
-      return n;
-    });
+  const [autoThreshold, setAutoThreshold] = useState<number>(
+    () => {
+      const v = Number(localStorage.getItem('lidarsynthv.autoLabelThr') ?? NaN);
+      return Number.isFinite(v) ? Math.min(0.5, Math.max(0, v)) : DEFAULT_AUTO_LABEL.scoreThreshold;
+    },
+  );
+  const updateAutoThreshold = useCallback((v: number) => {
+    setAutoThreshold(v);
+    localStorage.setItem('lidarsynthv.autoLabelThr', String(v));
   }, []);
   const activeFrame = activeUpload ? (uploaded.find((f) => f.id === activeUpload) ?? null) : null;
 
@@ -285,8 +281,9 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ initialTab = 'sp
       const f = uploaded[i];
       setDatasetBusy(t(`Auto-labelling ${i + 1}/${uploaded.length}: ${f.name}`, `Đang auto-label ${i + 1}/${uploaded.length}: ${f.name}`));
       await tick();
-      let list = [...(annoStore[f.id] ?? [])];
-      for (const p of autoLabelScene(f.buffer, getGround(f.buffer))) {
+      // replace the untouched proposals of a previous run; keep manual / edited boxes
+      let list = (annoStore[f.id] ?? []).filter((b) => b.source !== 'auto_label');
+      for (const p of autoLabelScene(f.buffer, { scoreThreshold: autoThreshold })) {
         if (list.some((b) => bevOverlap(b, p, 0))) continue;
         list = [...list, { ...p, id: nextObjId(list) }];
         total++;
@@ -297,46 +294,11 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ initialTab = 'sp
     setDatasetBusy('');
     setDatasetMsg(
       t(
-        `Auto-label: +${total} proposals across ${uploaded.length} frames — review them in 3D Labeling`,
-        `Auto-label: +${total} đề xuất trên ${uploaded.length} frame — hãy duyệt lại trong Label 3D`,
+        `Auto-label (score ≥ ${autoThreshold.toFixed(2)}): +${total} proposals across ${uploaded.length} frames — review them in 3D Labeling`,
+        `Auto-label (score ≥ ${autoThreshold.toFixed(2)}): +${total} đề xuất trên ${uploaded.length} frame — hãy duyệt lại trong Label 3D`,
       ),
     );
-  }, [annoStore, t, uploaded]);
-
-  const prelabelAll = useCallback(async () => {
-    const next: Record<string, Box3D[]> = {};
-    let total = 0;
-    try {
-      for (let i = 0; i < uploaded.length; i++) {
-        const f = uploaded[i];
-        setDatasetBusy(t(`TransFusion-L ${i + 1}/${uploaded.length}: ${f.name}`, `TransFusion-L ${i + 1}/${uploaded.length}: ${f.name}`));
-        const input = prelabel.onRain
-          ? buildCloud({ buf: f.buffer, colorMode: 'cinema', weather, inserted: [], sprayBoxes: annoStore[f.id] ?? [], emitRaw: true }).raw!
-          : f.buffer;
-        const res = await runTransFusion(prelabel.url, input, { scoreThreshold: prelabel.threshold });
-        const merged = mergeProposals(annoStore[f.id] ?? [], res.boxes, nextObjId);
-        next[f.id] = merged.list;
-        total += merged.added;
-      }
-      setDatasetMsg(
-        t(
-          `TransFusion-L: +${total} boxes across ${uploaded.length} frames (score ≥ ${prelabel.threshold.toFixed(2)}) — review them in 3D Labeling`,
-          `TransFusion-L: +${total} box trên ${uploaded.length} frame (score ≥ ${prelabel.threshold.toFixed(2)}) — hãy duyệt lại trong Label 3D`,
-        ),
-      );
-    } catch (err) {
-      setDatasetMsg(
-        t(
-          `TransFusion-L stopped: ${err instanceof Error ? err.message : String(err)} — is the server at ${prelabel.url} running?`,
-          `TransFusion-L dừng: ${err instanceof Error ? err.message : String(err)} — server ${prelabel.url} đã chạy chưa?`,
-        ),
-      );
-    } finally {
-      // keep the frames that finished before an error
-      setAnnoStore((s) => ({ ...s, ...next }));
-      setDatasetBusy('');
-    }
-  }, [annoStore, prelabel, t, uploaded, weather]);
+  }, [annoStore, autoThreshold, t, uploaded]);
 
   const exportDataset = useCallback(async () => {
     const files: { path: string; data: Uint8Array | string }[] = [];
@@ -646,7 +608,6 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ initialTab = 'sp
                     onSelect={setActiveUpload}
                     onRemove={removeFrame}
                     onAutoLabelAll={autoLabelAll}
-                    onPrelabelAll={prelabelAll}
                     onExport={exportDataset}
                     busy={datasetBusy}
                     message={datasetMsg}
@@ -1067,8 +1028,8 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ initialTab = 'sp
               cameraPreset={cameraPreset}
               annotations={sceneAnnotations}
               onChange={setSceneAnnotations}
-              prelabel={prelabel}
-              onPrelabelSettings={updatePrelabel}
+              autoThreshold={autoThreshold}
+              onAutoThreshold={updateAutoThreshold}
             />
           )}
 

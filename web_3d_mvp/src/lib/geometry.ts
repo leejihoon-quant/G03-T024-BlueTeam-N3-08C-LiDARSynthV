@@ -17,7 +17,7 @@ export const STRIDE = 5; // x, y, z, intensity, label
 export type ObjClass = 'car' | 'truck' | 'motorbike' | 'bicycle' | 'pedestrian';
 export const OBJ_CLASSES: ObjClass[] = ['car', 'truck', 'motorbike', 'bicycle', 'pedestrian'];
 
-interface ClassPrior {
+export interface ClassPrior {
   l: number;
   w: number;
   h: number;
@@ -380,7 +380,7 @@ export function matchDetections(preds: Box3D[], gts: Box3D[], thr = MATCH_DIST_M
 // ───────────────────────────── Clustering & fitting ─────────────────────────────
 
 /** Grid-hashed Euclidean clustering over a flat xyz array. Returns index lists. */
-function euclideanClusters(xyz: Float32Array, eps: number, minPts: number): number[][] {
+export function euclideanClusters(xyz: Float32Array, eps: number, minPts: number): number[][] {
   const n = xyz.length / 3;
   const key = (ix: number, iy: number) => (ix + 4096) * 8192 + (iy + 4096);
   const grid = new Map<number, number[]>();
@@ -430,7 +430,7 @@ function euclideanClusters(xyz: Float32Array, eps: number, minPts: number): numb
  * L-shape rectangle fitting with the "closeness" criterion (Zhang et al., IV 2017):
  * search heading in [0°, 90°) and keep the orientation whose rectangle edges hug the points.
  */
-function fitRectangle(xs: number[], ys: number[]): { cx: number; cy: number; l: number; w: number; yaw: number } {
+export function fitRectangle(xs: number[], ys: number[]): { cx: number; cy: number; l: number; w: number; yaw: number } {
   let bestScore = -Infinity;
   let best = { th: 0, c1min: 0, c1max: 0, c2min: 0, c2max: 0 };
   const n = xs.length;
@@ -482,7 +482,7 @@ function fitRectangle(xs: number[], ys: number[]): { cx: number; cy: number; l: 
  * LiDAR only sees the sensor-facing side of an object, so a fitted rectangle is often too
  * small. Grow undersized dimensions to the class prior, extending *away* from the sensor.
  */
-function growToPrior(b: Box3D, prior: ClassPrior): Box3D {
+export function growToPrior(b: Box3D, prior: ClassPrior): Box3D {
   const out = { ...b };
   const ux = Math.cos(b.yaw);
   const uy = Math.sin(b.yaw);
@@ -511,14 +511,14 @@ function growToPrior(b: Box3D, prior: ClassPrior): Box3D {
  * observed long side is no longer than the class width, the visible face is (almost always)
  * the front or rear, so the length axis is perpendicular to it.
  */
-function resolveSingleFace(rect: { l: number; w: number; yaw: number }, cls: string) {
+export function resolveSingleFace(rect: { l: number; w: number; yaw: number }, cls: string) {
   if (cls === 'pedestrian') return rect;
   const prior = priorFor(cls);
   if (rect.l > prior.w * 1.3) return rect; // L-shape or a long side is visible → unambiguous
   return { l: rect.w, w: rect.l, yaw: normalizeYaw(rect.yaw + Math.PI / 2) };
 }
 
-function round3(b: Box3D): Box3D {
+export function round3(b: Box3D): Box3D {
   const r = (v: number) => Number(v.toFixed(3));
   return { ...b, cx: r(b.cx), cy: r(b.cy), cz: r(b.cz), dx: r(b.dx), dy: r(b.dy), dz: r(b.dz), yaw: r(b.yaw) };
 }
@@ -604,87 +604,6 @@ export function autoFitCuboid(
   box.dz = top - gz;
   box.cz = gz + box.dz / 2;
   return { box: round3(box), points: chosen.length, fitted: true };
-}
-
-function classifyBySize(l: number, w: number, h: number): ObjClass | null {
-  if (h < 0.8 || h > 4.3) return null;
-  if (l > 3 && w < 0.45) return null; // walls, fences, kerbs
-  if (l <= 1.2 && w <= 1.2 && h >= 1.1 && h <= 2.2) return 'pedestrian';
-  if (l <= 2.6 && w <= 1.3 && h >= 0.8 && h <= 2.0) return 'motorbike';
-  if (l >= 1.5 && l <= 6.2 && w <= 2.7 && h >= 1.0 && h <= 2.5) return 'car';
-  if (l > 5 && l <= 12.5 && w <= 3.2 && h > 2.2) return 'truck';
-  return null;
-}
-
-/**
- * Geometric auto-labelling proposals for the whole frame (no learned model):
- * remove ground → Euclidean clustering → L-shape fit → size-based class gating →
- * grow to class prior → ground-align → NMS. Meant as pre-annotations for human review.
- */
-export function autoLabelScene(buf: Float32Array, ground: GroundGrid, maxRange = 45): Box3D[] {
-  const n = Math.floor(buf.length / STRIDE);
-  const sel: number[] = [];
-  for (let i = 0; i < n; i++) {
-    const x = buf[i * STRIDE];
-    const y = buf[i * STRIDE + 1];
-    if (Math.hypot(x, y) > maxRange) continue;
-    const z = buf[i * STRIDE + 2];
-    if (isEgoPoint(x, y, z)) continue; // sensor self-returns + ego body
-    const gz = ground.at(x, y);
-    if (z > gz + 0.3 && z < gz + 4.5) sel.push(x, y, z);
-  }
-  const xyz = new Float32Array(sel);
-  const clusters = euclideanClusters(xyz, 0.55, 6);
-
-  const proposals: Box3D[] = [];
-  clusters.forEach((cl, ci) => {
-    if (cl.length > 2500) return; // façades / vegetation masses
-    const xs = cl.map((i) => xyz[i * 3]);
-    const ys = cl.map((i) => xyz[i * 3 + 1]);
-    let minZ = Infinity;
-    let maxZ = -Infinity;
-    for (const i of cl) {
-      minZ = Math.min(minZ, xyz[i * 3 + 2]);
-      maxZ = Math.max(maxZ, xyz[i * 3 + 2]);
-    }
-    const rect = fitRectangle(xs, ys);
-    const gz = ground.at(rect.cx, rect.cy);
-    if (minZ - gz > 0.9) return; // floating: canopy, signs, overhangs
-    const h = maxZ - gz;
-    const cls = classifyBySize(rect.l, rect.w, h);
-    if (!cls) return;
-    const prior = priorFor(cls);
-    const oriented = resolveSingleFace(rect, cls);
-    let box: Box3D = {
-      id: `auto_${ci}`,
-      class: cls,
-      cx: rect.cx,
-      cy: rect.cy,
-      cz: 0,
-      dx: Math.max(oriented.l, 0.3),
-      dy: Math.max(oriented.w, 0.3),
-      dz: 0,
-      yaw: oriented.yaw,
-      source: 'auto_label',
-      score: Number(Math.min(0.99, 0.35 + cl.length / 80).toFixed(2)),
-    };
-    box = growToPrior(box, prior);
-    const g2 = ground.at(box.cx, box.cy);
-    const top = Math.min(g2 + prior.maxH, Math.max(maxZ + 0.05, g2 + prior.minH));
-    box.dz = top - g2;
-    box.cz = g2 + box.dz / 2;
-    if (overlapsEgo(box)) return; // never label the ego vehicle
-    proposals.push(round3(box));
-  });
-
-  // Non-maximum suppression in BEV
-  proposals.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
-  const kept: Box3D[] = [];
-  for (const p of proposals) {
-    if (kept.some((k) => Math.hypot(k.cx - p.cx, k.cy - p.cy) < 1.0 || bevOverlap(k, p, -0.15))) continue;
-    kept.push(p);
-  }
-  return kept;
 }
 
 // ───────────────────────────── Insertion ─────────────────────────────

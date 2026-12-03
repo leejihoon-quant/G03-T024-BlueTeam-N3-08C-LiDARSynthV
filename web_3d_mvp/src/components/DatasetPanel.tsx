@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { Upload, FolderUp, Sparkles, PackageOpen, X, FileJson, BrainCircuit } from 'lucide-react';
+import { Upload, FolderUp, Sparkles, PackageOpen, X, FileJson } from 'lucide-react';
 import type { BinLayout, ForwardAxis, UploadedFrame } from '../lib/pointCloudIO';
 import { useI18n } from '../i18n';
 
@@ -16,7 +16,6 @@ interface DatasetPanelProps {
   onSelect: (id: string) => void;
   onRemove: (id: string) => void;
   onAutoLabelAll: () => void;
-  onPrelabelAll: () => void;
   onExport: () => void;
   busy: string;
   message: string;
@@ -37,7 +36,6 @@ export const DatasetPanel: React.FC<DatasetPanelProps> = ({
   onSelect,
   onRemove,
   onAutoLabelAll,
-  onPrelabelAll,
   onExport,
   busy,
   message,
@@ -165,9 +163,6 @@ export const DatasetPanel: React.FC<DatasetPanelProps> = ({
         </button>
         <button className={btn} onClick={onAutoLabelAll} disabled={!frames.length || !!busy}>
           <Sparkles className="w-3.5 h-3.5 text-[#00FF66]" /> {t('Auto-label all frames', 'Auto-label toàn bộ frame')}
-        </button>
-        <button className={btn} onClick={onPrelabelAll} disabled={!frames.length || !!busy}>
-          <BrainCircuit className="w-3.5 h-3.5 text-[#A78BFA]" /> {t('Pre-label all with TransFusion-L', 'Pre-label toàn bộ bằng TransFusion-L')}
         </button>
         <button
           onClick={onExport}

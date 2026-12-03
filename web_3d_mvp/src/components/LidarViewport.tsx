@@ -87,6 +87,8 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
   const groundRef = useRef<ReturnType<typeof getGround> | null>(null);
   const egoMatsRef = useRef<[THREE.LineBasicMaterial, THREE.MeshBasicMaterial] | null>(null);
 
+  const focusRef = useRef(focus);
+  focusRef.current = focus;
   presetRef.current = cameraPreset;
   onPickRef.current = onPick;
   onStatsRef.current = onStats;
@@ -134,6 +136,31 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
       });
     };
     controls.addEventListener('change', handleControlChange);
+
+    // Wheel zoom anchored on a fixed point instead of the orbit target: the selected object when
+    // there is one, otherwise the centre of the ego vehicle. Camera and target are both scaled
+    // about the anchor, so the anchor stays put on screen and the viewing direction is kept.
+    controls.enableZoom = false;
+    const MIN_DIST = 1.5;
+    const onWheel = (e: WheelEvent) => {
+      if (presetRef.current === 'orbit' || presetRef.current === 'flythrough') return;
+      e.preventDefault();
+      const f = focusRef.current;
+      const anchor = new THREE.Vector3(...(f ? lidarToThree(f.x, f.y, f.z) : lidarToThree(EGO_BOX.cx, EGO_BOX.cy, EGO_BOX.cz)));
+      // deltaMode 1 = lines (Firefox), normalise to pixels
+      const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+      let s = Math.exp(Math.max(-300, Math.min(300, dy)) * 0.0015);
+      // camera–anchor and camera–target distances both scale by s: keep both inside the
+      // limits, otherwise OrbitControls would clamp the target distance and drag the view off the ego
+      const dist = Math.max(camera.position.distanceTo(anchor), 1e-6);
+      const span = Math.max(camera.position.distanceTo(controls.target), 1e-6);
+      s = Math.min(Math.max(s, MIN_DIST / dist), controls.maxDistance / Math.max(dist, span));
+      camera.position.sub(anchor).multiplyScalar(s).add(anchor);
+      controls.target.sub(anchor).multiplyScalar(s).add(anchor);
+      controls.update();
+      handleControlChange();
+    };
+    renderer.domElement.addEventListener('wheel', onWheel, { passive: false });
 
     // Concentric range rings (15 m critical zone tinted cyan, 30 m, 45 m)
     [
@@ -297,6 +324,7 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
       ro.disconnect();
       renderer.domElement.removeEventListener('pointerdown', onDown);
       renderer.domElement.removeEventListener('pointerup', onUp);
+      renderer.domElement.removeEventListener('wheel', onWheel);
       controls.removeEventListener('change', handleControlChange);
       controls.dispose();
       renderer.dispose();

@@ -27,7 +27,6 @@ import {
   OBJ_CLASSES,
   type ObjClass,
   autoFitCuboid,
-  autoLabelScene,
   bevOverlap,
   classColor,
   countPointsInBox,
@@ -40,10 +39,8 @@ import {
   snapToGround,
 } from '../lib/geometry';
 import { useI18n } from '../i18n';
+import { autoLabelSceneDetailed } from '../lib/autoLabel';
 import { boxToSource, type ForwardAxis } from '../lib/pointCloudIO';
-import { mergeProposals, runTransFusion } from '../lib/prelabel';
-import { buildCloud } from '../lib/weather';
-import { PrelabelPopover, type PrelabelSettings } from './PrelabelPopover';
 
 interface AnnotationWorkspaceProps {
   sceneId: string;
@@ -57,8 +54,9 @@ interface AnnotationWorkspaceProps {
   cameraPreset: CameraPreset;
   annotations: Box3D[];
   onChange: (boxes: Box3D[]) => void;
-  prelabel: PrelabelSettings;
-  onPrelabelSettings: (patch: Partial<PrelabelSettings>) => void;
+  /** Minimum auto-label score (0..1); shared with "Auto-label all frames". */
+  autoThreshold: number;
+  onAutoThreshold: (v: number) => void;
 }
 
 type Tool = 'select' | 'draw';
@@ -75,7 +73,7 @@ const SOURCE_TAG: Record<string, string> = {
   manual: 'MAN',
   auto_fit: 'FIT',
   auto_label: 'AUTO',
-  transfusion: 'TF',
+  auto_edit: 'AUTO✎',
   gt: 'GT',
   e5: 'E5',
 };
@@ -91,11 +89,10 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
   cameraPreset,
   annotations,
   onChange,
-  prelabel,
-  onPrelabelSettings,
+  autoThreshold,
+  onAutoThreshold,
 }) => {
   const { t, lang } = useI18n();
-  const [prelabelBusy, setPrelabelBusy] = useState(false);
   const [tool, setTool] = useState<Tool>('draw');
   const [activeClass, setActiveClass] = useState<ObjClass>('motorbike');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -172,6 +169,8 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
   const updateBox = useCallback(
     (next: Box3D, final = true) => {
       if (locked.has(next.id)) return;
+      // an edited auto proposal is now the annotator's: re-running auto-label must not replace it
+      if (next.source === 'auto_label') next = { ...next, source: 'auto_edit' };
       if (!dragBaseRef.current) dragBaseRef.current = annotations;
       const list = annotations.map((b) => (b.id === next.id ? next : b));
       onChange(list);
@@ -266,8 +265,11 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
 
   const runAutoLabel = useCallback(() => {
     if (!pointsBuffer || !ground) return;
-    const props = autoLabelScene(pointsBuffer, ground);
-    let list = [...annotations];
+    const { boxes: props, stats } = autoLabelSceneDetailed(pointsBuffer, { scoreThreshold: autoThreshold });
+    // re-running replaces the untouched proposals of the previous run (so changing the
+    // threshold is idempotent); manual, edited and locked boxes are kept
+    const base = annotations.filter((b) => b.source !== 'auto_label' || locked.has(b.id));
+    let list = [...base];
     let added = 0;
     for (const p of props) {
       if (list.some((b) => bevOverlap(b, p, 0))) continue;
@@ -275,13 +277,14 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
       added++;
     }
     commit(list);
+    const thr = autoThreshold.toFixed(2);
     setStatus(
       t(
-        `Auto-label: ${added} new proposals (${props.length - added} overlapped existing) — review before export`,
-        `Auto-label: thêm ${added} đề xuất (${props.length - added} trùng box đã có) — hãy kiểm tra lại trước khi xuất`,
+        `Auto-label (score ≥ ${thr}): ${added} proposals · ${stats.belowThreshold} below threshold hidden · ${props.length - added} overlapped existing · ${Math.round(stats.ms)} ms — review before export`,
+        `Auto-label (score ≥ ${thr}): ${added} đề xuất · ${stats.belowThreshold} dưới ngưỡng bị ẩn · ${props.length - added} trùng box đã có · ${Math.round(stats.ms)} ms — hãy kiểm tra lại trước khi xuất`,
       ),
     );
-  }, [annotations, commit, ground, nextId, pointsBuffer, t]);
+  }, [annotations, autoThreshold, commit, ground, locked, nextId, pointsBuffer, t]);
 
   const importBoxes = useCallback(
     (src: 'gt' | 'e5') => {
@@ -339,35 +342,6 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [activeClass, annotations, commit, ground, nextId, pointsBuffer, t, tool],
   );
-
-  const runPrelabel = useCallback(async () => {
-    if (!pointsBuffer) return;
-    setPrelabelBusy(true);
-    setStatus(t('TransFusion-L: running…', 'TransFusion-L: đang chạy…'));
-    try {
-      const input = prelabel.onRain
-        ? buildCloud({ buf: pointsBuffer, colorMode: 'cinema', weather, inserted: [], sprayBoxes: annotations, emitRaw: true }).raw!
-        : pointsBuffer;
-      const res = await runTransFusion(prelabel.url, input, { scoreThreshold: prelabel.threshold });
-      const { list, added, skipped } = mergeProposals(annotations, res.boxes, nextId);
-      commit(list);
-      setStatus(
-        t(
-          `TransFusion-L: +${added} boxes (score ≥ ${prelabel.threshold.toFixed(2)}${prelabel.onRain ? `, ${weather.rainMmH} mm/h rain` : ''}) · ${skipped} overlapped existing · ${res.dropped} ignored class/ego · ${Math.round(res.roundTripMs)} ms`,
-          `TransFusion-L: +${added} box (score ≥ ${prelabel.threshold.toFixed(2)}${prelabel.onRain ? `, mưa ${weather.rainMmH} mm/h` : ''}) · ${skipped} trùng box đã có · ${res.dropped} class/Ego bị bỏ · ${Math.round(res.roundTripMs)} ms`,
-        ),
-      );
-    } catch (err) {
-      setStatus(
-        t(
-          `TransFusion-L failed: ${err instanceof Error ? err.message : String(err)} — is the server running?`,
-          `TransFusion-L lỗi: ${err instanceof Error ? err.message : String(err)} — server đã chạy chưa?`,
-        ),
-      );
-    } finally {
-      setPrelabelBusy(false);
-    }
-  }, [annotations, commit, nextId, pointsBuffer, prelabel, t, weather]);
 
   const exportJson = useCallback(() => {
     const payload = {
@@ -536,16 +510,28 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
         <button className={actBtn} onClick={runAutoLabel} disabled={!pointsBuffer}>
           <Sparkles className="w-3.5 h-3.5 text-[#00FF66]" /> {t('Auto-label scene', 'Auto-label cả scene')}
         </button>
+        <label
+          className="flex items-center gap-1.5 px-2 py-1 rounded-sm border border-[#343a3f] bg-[#121619] text-[11px] font-mono-tech text-[#a2a9b0]"
+          title={t(
+            'Minimum auto-label score (class-size likelihood × point evidence). Higher = fewer, surer boxes; re-run Auto-label to apply.',
+            'Score tối thiểu của auto-label (độ khớp kích thước class × số điểm). Cao hơn = ít box hơn nhưng chắc hơn; bấm Auto-label lại để áp dụng.',
+          )}
+        >
+          {t('Score ≥', 'Score ≥')}
+          <input
+            type="range"
+            min={0}
+            max={0.5}
+            step={0.05}
+            value={autoThreshold}
+            onChange={(e) => onAutoThreshold(Number(e.target.value))}
+            className="w-24 accent-[#00FF66]"
+          />
+          <span className="text-white w-8 text-right">{autoThreshold.toFixed(2)}</span>
+        </label>
         <button className={actBtn} onClick={autoFitSelected} disabled={!selected} title="F">
           <Wand2 className="w-3.5 h-3.5 text-[#00E0FF]" /> {t('Auto-fit', 'Auto-fit')}
         </button>
-        <PrelabelPopover
-          settings={prelabel}
-          onSettings={onPrelabelSettings}
-          onRunFrame={runPrelabel}
-          busy={prelabelBusy}
-          disabled={!pointsBuffer}
-        />
         {!!manifest?.gt_boxes.length && (
           <button className={actBtn} onClick={() => importBoxes('gt')}>
             <Import className="w-3.5 h-3.5" /> GT
@@ -735,7 +721,7 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
                   </span>
                   <span className="text-[9px] px-1 rounded-xs bg-black/40 border border-[#343a3f]">
                     {SOURCE_TAG[b.source ?? 'manual'] ?? 'MAN'}
-                    {b.source === 'transfusion' && b.score != null ? ` ${b.score.toFixed(2).replace(/^0/, '')}` : ''}
+                    {b.source === 'auto_label' && b.score != null ? ` ${b.score.toFixed(2)}` : ''}
                   </span>
                   <span className="text-[10px] w-9 text-right">{pointCounts.get(b.id) ?? 0}p</span>
                   <button onClick={toggle(setHidden)} className="hover:text-white cursor-pointer">
