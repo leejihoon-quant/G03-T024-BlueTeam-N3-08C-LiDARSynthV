@@ -18,5 +18,5 @@ venv/
 *.tgz
 *.tar.gz
 *.zip
-data/
-checkpoints/
+/data/
+/checkpoints/
