@@ -18,7 +18,7 @@ import {
 } from '../data/realMetrics';
 
 interface LandingPageProps {
-  onOpenStudio: (initialTab?: '3d' | 'split' | 'roi') => void;
+  onOpenStudio: (initialTab?: 'synth' | 'split' | 'roi') => void;
   onOpenVideo: () => void;
 }
 
@@ -112,7 +112,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
           <button
             type="button"
-            onClick={() => onOpenStudio('split')}
+            onClick={() => onOpenStudio('synth')}
             className={`wayve-pill px-5 py-2 rounded-[1.5em] text-sm font-semibold flex items-center gap-2 cursor-pointer border ${
               scrolled
                 ? 'bg-[#0A092F] text-white border-[#0A092F]'
@@ -165,7 +165,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
             <div className="flex flex-wrap items-center gap-3.5 pt-2">
               <button
-                onClick={() => onOpenStudio('split')}
+                onClick={() => onOpenStudio('synth')}
                 className="wayve-pill px-6 py-3.5 rounded-[1.5em] bg-white text-[#0A092F] font-semibold text-sm flex items-center gap-2.5 cursor-pointer border border-white"
               >
                 Open Interactive 3D Studio

@@ -41,3 +41,11 @@ export type ColorMode = 'cinema' | 'physics' | 'intensity' | 'height';
 export type DetectorView = 'compare' | 'e5' | 'e0' | 'e0_missed' | 'gt' | 'none';
 export type CameraPreset = 'ego3d' | 'bev' | 'orbit' | 'flythrough';
 export type AppRoute = 'landing' | 'studio' | 'video';
+export type StudioTool = 'orbit' | 'place_motorbike' | 'place_pedestrian' | 'place_car' | 'draw_box';
+
+export interface PhysicsControls {
+  rainMmH: number;
+  wetRoadLevel: number;
+  enableSpray: boolean;
+  enableOcclusion: boolean;
+}

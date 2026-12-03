@@ -1,7 +1,15 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import type { Box3D, CameraPreset, ColorMode, DetectorView } from '../types';
+import type {
+  Box3D,
+  CameraPreset,
+  ColorMode,
+  DetectorView,
+  PhysicsControls,
+  StudioTool,
+} from '../types';
+import { synthesizePointCloud } from '../utils/clientPhysics';
 
 export interface CameraSyncState {
   pos: [number, number, number];
@@ -19,14 +27,27 @@ interface LidarViewportProps {
   cameraPreset: CameraPreset;
   pointSize: number;
   liveRainMmH?: number;
+  physics?: PhysicsControls;
+  activeTool?: StudioTool;
+  selectedBoxId?: string | null;
+  onPlaceObject?: (cls: 'motorbike' | 'pedestrian' | 'car', x: number, y: number) => void;
+  onDrawBoxComplete?: (box: { cx: number; cy: number; dx: number; dy: number }) => void;
+  onPointCountChange?: (count: number) => void;
   syncCamera?: CameraSyncState | null;
   onCameraMove?: (state: CameraSyncState) => void;
   showEgoCar?: boolean;
 }
 
+const GROUND_Y = -1.75;
+
 // Convert LiDAR (x-forward, y-left, z-up) -> Three.js (x-right, y-up, z-back)
 function lidarToThree(x: number, y: number, z: number): [number, number, number] {
   return [x, z, -y];
+}
+
+// Inverse: Three.js (tx, ty, tz) -> LiDAR (x, y, z)
+function threeToLidar(tx: number, ty: number, tz: number): [number, number, number] {
+  return [tx, -tz, ty];
 }
 
 function getBoxColor(box: Box3D, mode: 'gt' | 'e0' | 'e5' | 'missed' | 'fp'): number {
@@ -38,14 +59,18 @@ function getBoxColor(box: Box3D, mode: 'gt' | 'e0' | 'e5' | 'missed' | 'fp'): nu
     return 0x00e0ff; // Electric Cyan
   }
   if (mode === 'e0') return 0x937af6; // Violet
-  if (box.source === 'inserted_vn_bank' || box.source === 'live_inserted') return 0x00ff66;
+  if (box.source === 'inserted_vn_bank' || box.source === 'live_inserted') {
+    if (box.class === 'motorbike') return 0x00ff66;
+    if (box.class === 'pedestrian') return 0xfbbf24;
+    return 0x00e0ff;
+  }
   return 0x64748b;
 }
 
-// Deterministic hash in [0, 1) so rain slider doesn't flicker randomly
-function fastHash(i: number): number {
-  const s = Math.sin(i * 12.9898 + 78.233) * 43758.5453;
-  return s - Math.floor(s);
+function getToolDims(tool: StudioTool): { dx: number; dy: number; dz: number; color: number } {
+  if (tool === 'place_motorbike') return { dx: 2.0, dy: 0.85, dz: 1.52, color: 0x00ff66 };
+  if (tool === 'place_pedestrian') return { dx: 0.7, dy: 0.7, dz: 1.72, color: 0xfbbf24 };
+  return { dx: 4.5, dy: 1.95, dz: 1.6, color: 0x00e0ff };
 }
 
 export const LidarViewport: React.FC<LidarViewportProps> = ({
@@ -59,6 +84,12 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
   cameraPreset,
   pointSize,
   liveRainMmH = 0,
+  physics,
+  activeTool = 'orbit',
+  selectedBoxId = null,
+  onPlaceObject,
+  onDrawBoxComplete,
+  onPointCountChange,
   syncCamera,
   onCameraMove,
   showEgoCar = true,
@@ -68,12 +99,20 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
   const controlsRef = useRef<OrbitControls | null>(null);
   const pointsGroupRef = useRef<THREE.Group | null>(null);
   const boxesGroupRef = useRef<THREE.Group | null>(null);
+  const overlayGroupRef = useRef<THREE.Group | null>(null);
+
   const presetRef = useRef<CameraPreset>(cameraPreset);
+  const activeToolRef = useRef<StudioTool>(activeTool);
+  const onPlaceRef = useRef(onPlaceObject);
+  const onDrawRef = useRef(onDrawBoxComplete);
   const isApplyingSyncRef = useRef<boolean>(false);
 
   presetRef.current = cameraPreset;
+  activeToolRef.current = activeTool;
+  onPlaceRef.current = onPlaceObject;
+  onDrawRef.current = onDrawBoxComplete;
 
-  // Initialize pure #000000 Foxglove/Cinema Three.js scene
+  // Initialize pure #000000 Foxglove/Cinema Three.js scene + ground-plane raycaster
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -115,7 +154,7 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
       const pts: THREE.Vector3[] = [];
       for (let i = 0; i <= segs; i++) {
         const a = (i / segs) * Math.PI * 2;
-        pts.push(new THREE.Vector3(Math.cos(a) * r, -1.75, Math.sin(a) * r));
+        pts.push(new THREE.Vector3(Math.cos(a) * r, GROUND_Y, Math.sin(a) * r));
       }
       const geom = new THREE.BufferGeometry().setFromPoints(pts);
       scene.add(new THREE.Line(geom, new THREE.LineBasicMaterial({ color, transparent: true, opacity: op })));
@@ -126,11 +165,11 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
       const egoBody = new THREE.BoxGeometry(4.75, 1.55, 1.93);
       const egoWire = new THREE.LineSegments(
         new THREE.EdgesGeometry(egoBody),
-        new THREE.LineBasicMaterial({ color: 0x00e0ff })
+        new THREE.LineBasicMaterial({ color: 0x00e0ff }),
       );
       const egoFill = new THREE.Mesh(
         egoBody,
-        new THREE.MeshBasicMaterial({ color: 0x00e0ff, transparent: true, opacity: 0.14 })
+        new THREE.MeshBasicMaterial({ color: 0x00e0ff, transparent: true, opacity: 0.14 }),
       );
       egoGroup.add(egoWire, egoFill);
       egoGroup.position.set(0, -0.95, 0);
@@ -138,7 +177,7 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
 
       const beacon = new THREE.Mesh(
         new THREE.SphereGeometry(0.16, 16, 16),
-        new THREE.MeshBasicMaterial({ color: 0x00ff66 })
+        new THREE.MeshBasicMaterial({ color: 0x00ff66 }),
       );
       beacon.position.set(0, 0.06, 0);
       scene.add(beacon);
@@ -146,12 +185,144 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
 
     const pointsGroup = new THREE.Group();
     const boxesGroup = new THREE.Group();
-    scene.add(pointsGroup, boxesGroup);
+    const overlayGroup = new THREE.Group();
+    scene.add(pointsGroup, boxesGroup, overlayGroup);
 
     cameraRef.current = camera;
     controlsRef.current = controls;
     pointsGroupRef.current = pointsGroup;
     boxesGroupRef.current = boxesGroup;
+    overlayGroupRef.current = overlayGroup;
+
+    // Interactive ground-plane raycasting for Click-to-Place and Drag-to-Draw 3D Boxes
+    const raycaster = new THREE.Raycaster();
+    const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -GROUND_Y);
+    const hitPoint = new THREE.Vector3();
+    let dragStart: THREE.Vector3 | null = null;
+
+    const getGroundHit = (e: PointerEvent): THREE.Vector3 | null => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      const ndc = new THREE.Vector2(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1,
+      );
+      raycaster.setFromCamera(ndc, camera);
+      const ok = raycaster.ray.intersectPlane(groundPlane, hitPoint);
+      if (!ok) return null;
+      if (Math.hypot(hitPoint.x, hitPoint.z) > 60) return null;
+      return hitPoint.clone();
+    };
+
+    const clearOverlay = () => {
+      while (overlayGroup.children.length > 0) {
+        const ch = overlayGroup.children[0];
+        overlayGroup.remove(ch);
+      }
+    };
+
+    const showGhostBox = (cx: number, cy: number, dx: number, dy: number, dz: number, color: number) => {
+      clearOverlay();
+      const geom = new THREE.BoxGeometry(dx, dz, dy);
+      const wire = new THREE.LineSegments(
+        new THREE.EdgesGeometry(geom),
+        new THREE.LineBasicMaterial({ color }),
+      );
+      const fill = new THREE.Mesh(
+        geom,
+        new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.24 }),
+      );
+      const g = new THREE.Group();
+      g.add(wire, fill);
+      const [tx, ty, tz] = lidarToThree(cx, cy, GROUND_Y + dz * 0.5);
+      g.position.set(tx, ty, tz);
+      overlayGroup.add(g);
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      const tool = activeToolRef.current;
+      if (tool === 'orbit') {
+        clearOverlay();
+        return;
+      }
+      const pt = getGroundHit(e);
+      if (!pt) {
+        clearOverlay();
+        return;
+      }
+      if (tool === 'draw_box') {
+        if (dragStart) {
+          const [sx, sy] = threeToLidar(dragStart.x, GROUND_Y, dragStart.z);
+          const [ex, ey] = threeToLidar(pt.x, GROUND_Y, pt.z);
+          const cx = (sx + ex) * 0.5;
+          const cy = (sy + ey) * 0.5;
+          const dx = Math.max(0.4, Math.abs(ex - sx));
+          const dy = Math.max(0.4, Math.abs(ey - sy));
+          showGhostBox(cx, cy, dx, dy, 1.65, 0x00e0ff);
+        } else {
+          const [lx, ly] = threeToLidar(pt.x, GROUND_Y, pt.z);
+          showGhostBox(lx, ly, 0.5, 0.5, 0.15, 0x00e0ff);
+        }
+      } else {
+        const [lx, ly] = threeToLidar(pt.x, GROUND_Y, pt.z);
+        const dims = getToolDims(tool);
+        showGhostBox(lx, ly, dims.dx, dims.dy, dims.dz, dims.color);
+      }
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.button !== 0) return; // Left-click only; right-click still orbits
+      const tool = activeToolRef.current;
+      if (tool === 'orbit') return;
+      const pt = getGroundHit(e);
+      if (!pt) return;
+
+      if (tool === 'draw_box') {
+        dragStart = pt;
+      } else {
+        const [lx, ly] = threeToLidar(pt.x, GROUND_Y, pt.z);
+        const cls =
+          tool === 'place_motorbike'
+            ? 'motorbike'
+            : tool === 'place_pedestrian'
+              ? 'pedestrian'
+              : 'car';
+        onPlaceRef.current?.(cls, Number(lx.toFixed(2)), Number(ly.toFixed(2)));
+      }
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      if (e.button !== 0) return;
+      if (activeToolRef.current === 'draw_box' && dragStart) {
+        const pt = getGroundHit(e);
+        if (pt) {
+          const [sx, sy] = threeToLidar(dragStart.x, GROUND_Y, dragStart.z);
+          const [ex, ey] = threeToLidar(pt.x, GROUND_Y, pt.z);
+          const dx = Math.max(0.6, Math.abs(ex - sx));
+          const dy = Math.max(0.6, Math.abs(ey - sy));
+          const cx = (sx + ex) * 0.5;
+          const cy = (sy + ey) * 0.5;
+          onDrawRef.current?.({
+            cx: Number(cx.toFixed(2)),
+            cy: Number(cy.toFixed(2)),
+            dx: Number(dx.toFixed(2)),
+            dy: Number(dy.toFixed(2)),
+          });
+        }
+        dragStart = null;
+        clearOverlay();
+      }
+    };
+
+    const onPointerLeave = () => {
+      dragStart = null;
+      clearOverlay();
+    };
+
+    const dom = renderer.domElement;
+    dom.addEventListener('pointermove', onPointerMove);
+    dom.addEventListener('pointerdown', onPointerDown);
+    dom.addEventListener('pointerup', onPointerUp);
+    dom.addEventListener('pointerleave', onPointerLeave);
 
     let animId = 0;
     const clock = new THREE.Clock();
@@ -164,7 +335,6 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
         camera.position.set(10 + Math.cos(angle) * 28, 12.5 + Math.sin(t * 0.45) * 2.2, Math.sin(angle) * 28);
         controls.target.set(10, -1, 0);
       } else if (presetRef.current === 'flythrough') {
-        // Cinematic FPV street dive inspired by youtube-video.mp4 & youtube-video (1).mp4
         const cycle = (t * 0.16) % 1.0;
         const x = -12 + cycle * 32;
         const y = 3.2 - Math.sin(cycle * Math.PI) * 1.1;
@@ -188,12 +358,40 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
     return () => {
       cancelAnimationFrame(animId);
       ro.disconnect();
+      dom.removeEventListener('pointermove', onPointerMove);
+      dom.removeEventListener('pointerdown', onPointerDown);
+      dom.removeEventListener('pointerup', onPointerUp);
+      dom.removeEventListener('pointerleave', onPointerLeave);
       controls.removeEventListener('change', handleControlChange);
       controls.dispose();
       renderer.dispose();
-      if (el.contains(renderer.domElement)) el.removeChild(renderer.domElement);
+      if (el.contains(dom)) el.removeChild(dom);
     };
   }, [showEgoCar]);
+
+  // Toggle OrbitControls left-drag when authoring tool is active (right-drag still orbits!)
+  useEffect(() => {
+    const ctrl = controlsRef.current;
+    if (!ctrl) return;
+    if (activeTool === 'orbit') {
+      ctrl.mouseButtons = {
+        LEFT: THREE.MOUSE.ROTATE,
+        MIDDLE: THREE.MOUSE.DOLLY,
+        RIGHT: THREE.MOUSE.PAN,
+      };
+    } else {
+      ctrl.mouseButtons = {
+        LEFT: null as unknown as THREE.MOUSE,
+        MIDDLE: THREE.MOUSE.DOLLY,
+        RIGHT: THREE.MOUSE.ROTATE,
+      };
+    }
+    if (overlayGroupRef.current && activeTool === 'orbit') {
+      while (overlayGroupRef.current.children.length > 0) {
+        overlayGroupRef.current.remove(overlayGroupRef.current.children[0]);
+      }
+    }
+  }, [activeTool]);
 
   // Apply external synced camera (for Split-Screen E0 vs E5_v2)
   useEffect(() => {
@@ -215,13 +413,13 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
       ctrl.target.set(12, -1, 0);
       ctrl.update();
     } else if (cameraPreset === 'bev') {
-      cam.position.set(10, 48, 0.01);
-      ctrl.target.set(10, -1.5, 0);
+      cam.position.set(12, 46, 0.01);
+      ctrl.target.set(12, -1.5, 0);
       ctrl.update();
     }
   }, [cameraPreset]);
 
-  // Update Point Cloud Geometry with Live Client-Side Beer-Lambert Rain Filter
+  // Update Point Cloud Geometry with Shared Client-Side Physics Engine
   useEffect(() => {
     const group = pointsGroupRef.current;
     if (!group) return;
@@ -234,52 +432,44 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
     }
     if (!pointsBuffer || pointsBuffer.length === 0) return;
 
-    const stride = 5;
-    const baseCount = Math.floor(pointsBuffer.length / stride);
-    const alpha = liveRainMmH > 1 ? 0.2 * 0.0085 * Math.pow(liveRainMmH, 0.63) : 0;
-    const nRainNoise = liveRainMmH > 1 ? Math.floor(Math.min(1200, liveRainMmH * 14)) : 0;
-    const extraPtsPerObj = 110;
+    const effectivePhysics: PhysicsControls = physics ?? {
+      rainMmH: liveRainMmH,
+      wetRoadLevel: liveRainMmH > 1 ? Math.min(0.95, liveRainMmH / 60) : 0,
+      enableSpray: true,
+      enableOcclusion: true,
+    };
 
-    const posList: number[] = [];
-    const colList: number[] = [];
+    const synth = synthesizePointCloud(pointsBuffer, extraBoxes, effectivePhysics);
+    const count = Math.floor(synth.length / 5);
+    onPointCountChange?.(count);
+
+    const posList = new Float32Array(count * 3);
+    const colList = new Float32Array(count * 3);
     const c = new THREE.Color();
 
-    for (let i = 0; i < baseCount; i++) {
-      const x = pointsBuffer[i * stride];
-      const y = pointsBuffer[i * stride + 1];
-      const z = pointsBuffer[i * stride + 2];
-      let intensity = pointsBuffer[i * stride + 3];
-      const label = Math.round(pointsBuffer[i * stride + 4]);
-
-      // Apply live Beer-Lambert attenuation when slider > 0
-      if (alpha > 0) {
-        const dist = Math.hypot(x, y, z);
-        const trans = Math.exp(-2.0 * alpha * dist);
-        intensity *= trans;
-        const isGround = z < -1.45;
-        const dropProb = (1 - trans) * 0.85 + (isGround ? (liveRainMmH / 60) * 0.28 : 0);
-        if (fastHash(i) < dropProb) continue;
-      }
+    for (let i = 0; i < count; i++) {
+      const x = synth[i * 5];
+      const y = synth[i * 5 + 1];
+      const z = synth[i * 5 + 2];
+      const intensity = synth[i * 5 + 3];
+      const label = Math.round(synth[i * 5 + 4]);
 
       const [tx, ty, tz] = lidarToThree(x, y, z);
-      posList.push(tx, ty, tz);
+      posList[i * 3] = tx;
+      posList[i * 3 + 1] = ty;
+      posList[i * 3 + 2] = tz;
 
-      if (colorMode === 'cinema') {
-        // Signature youtube-video.mp4 palette: Deep Electric Blue (#0055FF) -> Neon Emerald (#00FF66) by height
+      if (label === 2) {
+        c.setHex(0x00ff66); // Inserted VN object points pop crisply
+      } else if (label === 4) {
+        c.setHex(0xc084fc); // Tire spray
+      } else if (label === 3) {
+        c.setHex(colorMode === 'cinema' ? 0x00e0ff : 0xf43f5e); // Raindrop backscatter
+      } else if (colorMode === 'cinema') {
         const hNorm = Math.max(0, Math.min(1, (z + 2.0) / 4.8));
-        c.setRGB(
-          0.02 + hNorm * 0.08,
-          0.22 + hNorm * 0.78,
-          1.0 - hNorm * 0.62
-        );
+        c.setRGB(0.02 + hNorm * 0.08, 0.22 + hNorm * 0.78, 1.0 - hNorm * 0.62);
       } else if (colorMode === 'physics') {
-        if (label === 3) {
-          c.setHex(0xf43f5e); // Rain backscatter
-        } else if (label === 4) {
-          c.setHex(0xc084fc); // Tire spray
-        } else if (label === 2) {
-          c.setHex(0x00ff66); // Inserted VN object
-        } else if (label === 1 || z < -1.45) {
+        if (label === 1 || z < -1.45) {
           const v = 0.14 + intensity * 0.42;
           c.setRGB(v * 0.65, v * 0.9, v * 1.25);
         } else {
@@ -292,41 +482,15 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
         const hNorm = Math.max(0, Math.min(1, (z + 2.0) / 5.5));
         c.setHSL(0.64 - hNorm * 0.46, 0.92, 0.54);
       }
-      colList.push(c.r, c.g, c.b);
-    }
 
-    // Dynamic near-field raindrop backscatter returns when liveRainMmH > 1
-    for (let r = 0; r < nRainNoise; r++) {
-      const dist = 1.5 + fastHash(r + 9001) * 20.0;
-      const az = (fastHash(r + 3001) - 0.5) * Math.PI * 2;
-      const el = (fastHash(r + 5001) - 0.5) * 0.45;
-      const rx = dist * Math.cos(el) * Math.cos(az);
-      const ry = dist * Math.cos(el) * Math.sin(az);
-      const rz = dist * Math.sin(el) + 0.2;
-      const [tx, ty, tz] = lidarToThree(rx, ry, rz);
-      posList.push(tx, ty, tz);
-      c.setHex(colorMode === 'cinema' ? 0x00e0ff : 0xf43f5e);
-      colList.push(c.r, c.g, c.b);
+      colList[i * 3] = c.r;
+      colList[i * 3 + 1] = c.g;
+      colList[i * 3 + 2] = c.b;
     }
-
-    // Live-inserted VN objects
-    extraBoxes.forEach((b, bIdx) => {
-      for (let k = 0; k < extraPtsPerObj; k++) {
-        const lx = (fastHash(bIdx * 500 + k * 3) - 0.5) * b.dx;
-        const ly = (fastHash(bIdx * 500 + k * 3 + 1) - 0.5) * b.dy;
-        const lz = (fastHash(bIdx * 500 + k * 3 + 2) - 0.5) * b.dz;
-        const cosY = Math.cos(b.yaw);
-        const sinY = Math.sin(b.yaw);
-        const [tx, ty, tz] = lidarToThree(b.cx + lx * cosY - ly * sinY, b.cy + lx * sinY + ly * cosY, b.cz + lz);
-        posList.push(tx, ty, tz);
-        c.setHex(b.class === 'motorbike' ? 0x00ff66 : 0xfbbf24);
-        colList.push(c.r, c.g, c.b);
-      }
-    });
 
     const geom = new THREE.BufferGeometry();
-    geom.setAttribute('position', new THREE.Float32BufferAttribute(posList, 3));
-    geom.setAttribute('color', new THREE.Float32BufferAttribute(colList, 3));
+    geom.setAttribute('position', new THREE.BufferAttribute(posList, 3));
+    geom.setAttribute('color', new THREE.BufferAttribute(colList, 3));
     const mat = new THREE.PointsMaterial({
       size: pointSize,
       vertexColors: true,
@@ -335,7 +499,7 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
       opacity: 0.94,
     });
     group.add(new THREE.Points(geom, mat));
-  }, [pointsBuffer, extraBoxes, colorMode, pointSize, liveRainMmH]);
+  }, [pointsBuffer, extraBoxes, colorMode, pointSize, liveRainMmH, physics, onPointCountChange]);
 
   // Update 3D Bounding Boxes
   useEffect(() => {
@@ -345,18 +509,19 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
 
     const addBoxMesh = (box: Box3D, mode: 'gt' | 'e0' | 'e5' | 'missed' | 'fp') => {
       const boxGeom = new THREE.BoxGeometry(box.dx, box.dz, box.dy);
-      const color = getBoxColor(box, mode);
+      const isSelected = selectedBoxId !== null && box.id === selectedBoxId;
+      const color = isSelected ? 0xffffff : getBoxColor(box, mode);
       const line = new THREE.LineSegments(
         new THREE.EdgesGeometry(boxGeom),
-        new THREE.LineBasicMaterial({ color })
+        new THREE.LineBasicMaterial({ color }),
       );
       const fill = new THREE.Mesh(
         boxGeom,
         new THREE.MeshBasicMaterial({
           color,
           transparent: true,
-          opacity: mode === 'missed' ? 0.22 : 0.1,
-        })
+          opacity: isSelected ? 0.28 : mode === 'missed' ? 0.22 : 0.1,
+        }),
       );
       const wrapper = new THREE.Group();
       wrapper.add(line, fill);
@@ -374,7 +539,6 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
     } else if (detectorView === 'e0') {
       predE0.forEach((b) => addBoxMesh(b, b.false_positive ? 'fp' : 'e0'));
     } else if (detectorView === 'e0_missed') {
-      // Split-screen Left Pane: show E0's detected boxes in Violet + objects missed by E0 (caught by E5_v2) in Crimson Red
       predE0.forEach((b) => addBoxMesh(b, b.false_positive ? 'fp' : 'e0'));
       const isMatchedByE0 = (b: Box3D) =>
         predE0.some((p) => p.class === b.class && Math.hypot(p.cx - b.cx, p.cy - b.cy) <= 2.2);
@@ -386,7 +550,6 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
     } else if (detectorView === 'e5') {
       [...predE5, ...extraBoxes].forEach((b) => addBoxMesh(b, 'e5'));
     } else {
-      // Compare Mode: match E0 detections against E5/GT by 2.2m center distance -> highlight E0 misses in Crimson Red!
       const isMatchedByE0 = (b: Box3D) =>
         predE0.some((p) => p.class === b.class && Math.hypot(p.cx - b.cx, p.cy - b.cy) <= 2.2);
 
@@ -395,7 +558,12 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
         addBoxMesh(b, missed ? 'missed' : 'e5');
       });
     }
-  }, [gtBoxes, predE0, predE5, extraBoxes, detectorView]);
+  }, [gtBoxes, predE0, predE5, extraBoxes, detectorView, selectedBoxId]);
 
-  return <div ref={containerRef} className="w-full h-full cursor-grab active:cursor-grabbing" />;
+  const cursorClass =
+    activeTool === 'orbit'
+      ? 'cursor-grab active:cursor-grabbing'
+      : 'cursor-crosshair';
+
+  return <div ref={containerRef} className={`w-full h-full ${cursorClass}`} />;
 };

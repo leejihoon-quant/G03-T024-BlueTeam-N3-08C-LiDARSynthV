@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { LandingPage } from './pages/LandingPage';
-import { FoxgloveStudio } from './pages/FoxgloveStudio';
+import { FoxgloveStudio, type StudioTab } from './pages/FoxgloveStudio';
 import { LaunchVideoPlayer } from './components/LaunchVideoPlayer';
 import type { AppRoute } from './types';
 
@@ -13,7 +13,7 @@ function routeFromHash(): AppRoute {
 
 export const App: React.FC = () => {
   const [route, setRoute] = useState<AppRoute>(() => routeFromHash());
-  const [studioTab, setStudioTab] = useState<'3d' | 'split' | 'json' | 'roi'>('split');
+  const [studioTab, setStudioTab] = useState<StudioTab>('synth');
 
   useEffect(() => {
     const onHashChange = () => setRoute(routeFromHash());
@@ -36,7 +36,7 @@ export const App: React.FC = () => {
         embedded={false}
         onExit={() => navigate('landing')}
         onLaunchStudio={() => {
-          setStudioTab('split');
+          setStudioTab('synth');
           navigate('studio');
         }}
       />
@@ -55,7 +55,7 @@ export const App: React.FC = () => {
 
   return (
     <LandingPage
-      onOpenStudio={(tab = 'split') => {
+      onOpenStudio={(tab = 'synth') => {
         setStudioTab(tab);
         navigate('studio');
       }}
