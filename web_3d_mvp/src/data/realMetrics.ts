@@ -7,6 +7,8 @@
 export interface RealBenchmarkRow {
   id: string;
   name: string;
+  /** Vietnamese display name (technical terms kept in English) */
+  nameVi: string;
   shortDesc: string;
   clearMap: number;
   allRainMap: number;
@@ -25,6 +27,7 @@ export const REAL_BENCHMARK_ROWS: RealBenchmarkRow[] = [
   {
     id: 'E0',
     name: 'E0 · Clear-Only Baseline',
+    nameVi: 'E0 · Baseline chỉ trời quang',
     shortDesc: 'Trained on clear daytime scans only (no augmentation)',
     clearMap: 15.84,
     allRainMap: 13.53,
@@ -40,6 +43,7 @@ export const REAL_BENCHMARK_ROWS: RealBenchmarkRow[] = [
   {
     id: 'E1',
     name: 'E1 · Standard 3D Aug (2-seed Mean)',
+    nameVi: 'E1 · Data Augmentation 3D chuẩn (trung bình 2 seed)',
     shortDesc: 'Global rotation, Y-flip, scale (mean of seed 42 & 102)',
     clearMap: 29.11,
     allRainMap: 24.04,
@@ -55,6 +59,7 @@ export const REAL_BENCHMARK_ROWS: RealBenchmarkRow[] = [
   {
     id: 'E2',
     name: 'E2 · Naive Random Noise',
+    nameVi: 'E2 · Random Noise ngây thơ',
     shortDesc: 'Standard Aug + random point drop & uniform noise (no physics)',
     clearMap: 28.48,
     allRainMap: 25.26,
@@ -70,6 +75,7 @@ export const REAL_BENCHMARK_ROWS: RealBenchmarkRow[] = [
   {
     id: 'E3',
     name: 'E3 · Tropical Rain Physics Only',
+    nameVi: 'E3 · Chỉ vật lý mưa nhiệt đới',
     shortDesc: 'Calibrated Beer-Lambert rain + wet road (without VN object bank)',
     clearMap: 25.81,
     allRainMap: 21.7,
@@ -85,6 +91,7 @@ export const REAL_BENCHMARK_ROWS: RealBenchmarkRow[] = [
   {
     id: 'E5_v2',
     name: 'E5_v2 · LiDARSynthV (Full Engine)',
+    nameVi: 'E5_v2 · LiDARSynthV (Engine đầy đủ)',
     shortDesc: 'Ground-aligned VN Object Bank + Range Image Z-buffer + Calibrated Rain',
     clearMap: 28.84,
     allRainMap: 25.3,
@@ -121,6 +128,9 @@ export interface RealDemoSceneOption {
   folder: 'scenes' | 'calib_scenes';
   title: string;
   subtitle: string;
+  /** Vietnamese title / subtitle (technical terms kept in English) */
+  titleVi: string;
+  subtitleVi: string;
   rainMmH: number;
   gtCount?: number;
   e0Count?: number;
@@ -134,6 +144,8 @@ export const REAL_DEMO_SCENES: RealDemoSceneOption[] = [
     folder: 'scenes',
     title: 'SG Rain #1 · Urban Crossing',
     subtitle: 'Real Singapore Rain · E5_v2 detects +34 boxes (+32 Moto/Ped) vs E0',
+    titleVi: 'Mưa SG #1 · Giao lộ đô thị',
+    subtitleVi: 'Mưa thật Singapore · E5_v2 phát hiện +34 box (+32 xe máy/người đi bộ) so với E0',
     rainMmH: 35,
     gtCount: 61,
     e0Count: 18,
@@ -145,6 +157,8 @@ export const REAL_DEMO_SCENES: RealDemoSceneOption[] = [
     folder: 'scenes',
     title: 'SG Rain #2 · Dense Traffic',
     subtitle: 'Real Singapore Rain · E5_v2 detects +25 boxes (+22 Moto/Ped) vs E0',
+    titleVi: 'Mưa SG #2 · Giao thông đông đúc',
+    subtitleVi: 'Mưa thật Singapore · E5_v2 phát hiện +25 box (+22 xe máy/người đi bộ) so với E0',
     rainMmH: 35,
     gtCount: 64,
     e0Count: 24,
@@ -156,6 +170,8 @@ export const REAL_DEMO_SCENES: RealDemoSceneOption[] = [
     folder: 'scenes',
     title: 'SG Rain #3 · Wet Arterial',
     subtitle: 'Real Singapore Rain · E5_v2 detects +22 boxes (+19 Moto/Ped) vs E0',
+    titleVi: 'Mưa SG #3 · Trục đường chính ướt',
+    subtitleVi: 'Mưa thật Singapore · E5_v2 phát hiện +22 box (+19 xe máy/người đi bộ) so với E0',
     rainMmH: 35,
     gtCount: 60,
     e0Count: 27,
@@ -167,6 +183,8 @@ export const REAL_DEMO_SCENES: RealDemoSceneOption[] = [
     folder: 'scenes',
     title: 'SG Rain #4 · Heavy Spray',
     subtitle: 'Real Singapore Rain · E5_v2 detects +18 boxes (+16 Moto/Ped) vs E0',
+    titleVi: 'Mưa SG #4 · Bụi nước dày đặc',
+    subtitleVi: 'Mưa thật Singapore · E5_v2 phát hiện +18 box (+16 xe máy/người đi bộ) so với E0',
     rainMmH: 40,
     gtCount: 64,
     e0Count: 23,
@@ -178,6 +196,8 @@ export const REAL_DEMO_SCENES: RealDemoSceneOption[] = [
     folder: 'scenes',
     title: 'SG Rain #5 · Night Wet Road',
     subtitle: 'Real Singapore Rain · E5_v2 detects +13 boxes (+14 Moto/Ped) vs E0',
+    titleVi: 'Mưa SG #5 · Đường ướt ban đêm',
+    subtitleVi: 'Mưa thật Singapore · E5_v2 phát hiện +13 box (+14 xe máy/người đi bộ) so với E0',
     rainMmH: 45,
     gtCount: 57,
     e0Count: 16,
@@ -189,6 +209,8 @@ export const REAL_DEMO_SCENES: RealDemoSceneOption[] = [
     folder: 'calib_scenes',
     title: 'Physics Sweep · 0 mm/h (Clear)',
     subtitle: 'Calibrated Singapore baseline scan (34,720 pts)',
+    titleVi: 'Physics Sweep · 0 mm/h (Trời quang)',
+    subtitleVi: 'Bản quét baseline Singapore đã calibration (34,720 điểm)',
     rainMmH: 0,
   },
   {
@@ -196,6 +218,8 @@ export const REAL_DEMO_SCENES: RealDemoSceneOption[] = [
     folder: 'calib_scenes',
     title: 'Physics Sweep · 35 mm/h (Monsoon)',
     subtitle: 'Calibrated Beer-Lambert attenuation + wet road (27,785 pts)',
+    titleVi: 'Physics Sweep · 35 mm/h (Gió mùa)',
+    subtitleVi: 'Attenuation Beer-Lambert đã calibration + đường ướt (27,785 điểm)',
     rainMmH: 35,
   },
   {
@@ -203,6 +227,8 @@ export const REAL_DEMO_SCENES: RealDemoSceneOption[] = [
     folder: 'calib_scenes',
     title: 'Physics Sweep · 55 mm/h (Storm)',
     subtitle: 'Extreme Vietnam tropical downpour simulation (26,522 pts)',
+    titleVi: 'Physics Sweep · 55 mm/h (Bão)',
+    subtitleVi: 'Rain Simulation mưa nhiệt đới cực lớn ở Việt Nam (26,522 điểm)',
     rainMmH: 55,
   },
 ];

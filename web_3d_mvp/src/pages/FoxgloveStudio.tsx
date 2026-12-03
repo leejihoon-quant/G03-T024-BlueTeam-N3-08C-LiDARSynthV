@@ -24,6 +24,7 @@ import {
 import { LidarViewport, type CameraSyncState } from '../components/LidarViewport';
 import { RoiDashboard } from '../components/RoiDashboard';
 import { REAL_DEMO_SCENES } from '../data/realMetrics';
+import { LangToggle, useI18n } from '../i18n';
 import type {
   Box3D,
   CameraPreset,
@@ -43,6 +44,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
   onBackLanding,
   onOpenVideo,
 }) => {
+  const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<'3d' | 'split' | 'json' | 'roi'>(initialTab);
   const [sceneIdx, setSceneIdx] = useState<number>(0);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
@@ -210,7 +212,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
             className="flex items-center gap-1.5 px-2.5 py-1 rounded-sm text-xs text-[#a2a9b0] hover:text-white hover:bg-[#21272a] border border-transparent hover:border-[#343a3f] transition-colors cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            Home
+            {t('Home', 'Trang chủ')}
           </button>
           <span className="h-4 w-px bg-[#343a3f]" />
           <div className="flex items-center gap-1.5 font-display font-semibold text-sm tracking-[-0.03em] truncate">
@@ -226,7 +228,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
         {/* Center Flat Tabs */}
         <nav className="flex items-center gap-1 bg-black/40 p-0.5 rounded-sm border border-[#343a3f]">
           {[
-            { id: 'split' as const, label: 'Split E0 vs E5', icon: Columns2 },
+            { id: 'split' as const, label: t('Split E0 vs E5', 'So sánh E0 vs E5'), icon: Columns2 },
             { id: '3d' as const, label: '3D Viewport', icon: Box },
             { id: 'json' as const, label: 'Auto-Labels JSON', icon: FileJson },
             { id: 'roi' as const, label: 'Benchmark & ROI', icon: BarChart3 },
@@ -252,19 +254,20 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
 
         {/* Right Actions */}
         <div className="flex items-center gap-2">
+          <LangToggle variant="studio" />
           <button
             onClick={onOpenVideo}
             className="px-2.5 py-1 rounded-sm bg-[#21272a] hover:bg-[#2c3438] border border-[#343a3f] text-xs text-[#00E0FF] font-mono-tech flex items-center gap-1.5 cursor-pointer"
           >
             <Film className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">60s Film</span>
+            <span className="hidden md:inline">{t('60s Film', 'Phim 60s')}</span>
           </button>
           <button
             onClick={handleDownloadJson}
             className="px-2.5 py-1 rounded-sm bg-[#00E0FF] hover:bg-[#38e8ff] text-black font-semibold text-xs flex items-center gap-1.5 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">Export JSON</span>
+            <span className="hidden md:inline">{t('Export JSON', 'Xuất JSON')}</span>
           </button>
         </div>
       </header>
@@ -282,13 +285,13 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
               {sidebarOpen && (
                 <span className="text-[11px] font-mono-tech uppercase tracking-wider text-[#a2a9b0] flex items-center gap-1.5">
                   <Sliders className="w-3 h-3 text-[#00E0FF]" />
-                  Scene &amp; Physics Controls
+                  {t('Scene & Physics Controls', 'Điều khiển Scene & Vật lý')}
                 </span>
               )}
               <button
                 onClick={() => setSidebarOpen((v) => !v)}
                 className="p-1 text-[#a2a9b0] hover:text-white cursor-pointer"
-                title={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
+                title={sidebarOpen ? t('Collapse sidebar', 'Thu gọn thanh bên') : t('Expand sidebar', 'Mở rộng thanh bên')}
               >
                 {sidebarOpen ? (
                   <ChevronLeft className="w-3.5 h-3.5" />
@@ -303,7 +306,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
                 {/* Real Dataset Selector */}
                 <div className="space-y-2">
                   <div className="text-[10px] font-mono-tech uppercase tracking-wider text-[#a2a9b0]">
-                    Real Singapore LiDAR Scenes (8)
+                    {t('Real Singapore LiDAR Scenes (8)', 'Scene LiDAR thật Singapore (8)')}
                   </div>
                   <div className="space-y-1">
                     {REAL_DEMO_SCENES.map((s, idx) => {
@@ -319,7 +322,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-medium truncate">{s.title}</span>
+                            <span className="text-xs font-medium truncate">{t(s.title, s.titleVi)}</span>
                             {s.vnGain !== undefined ? (
                               <span className="text-[10px] font-mono-tech text-[#00FF66] shrink-0">
                                 +{s.vnGain} VRU
@@ -331,7 +334,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
                             )}
                           </div>
                           <div className="text-[10px] text-[#a2a9b0] truncate mt-0.5">
-                            {s.subtitle}
+                            {t(s.subtitle, s.subtitleVi)}
                           </div>
                         </button>
                       );
@@ -344,7 +347,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-mono-tech text-slate-200 flex items-center gap-1.5">
                       <CloudRain className="w-3.5 h-3.5 text-[#00E0FF]" />
-                      Live Rain Rate
+                      {t('Live Rain Rate', 'Lượng mưa trực tiếp')}
                     </span>
                     <span className="text-xs font-mono-tech font-semibold text-[#00E0FF]">
                       {liveRainMmH} mm/h
@@ -360,16 +363,16 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
                     className="w-full accent-[#00E0FF]"
                   />
                   <div className="flex justify-between text-[10px] font-mono-tech text-[#a2a9b0]">
-                    <span>0 Clear</span>
-                    <span>35 Monsoon</span>
-                    <span>60 Storm</span>
+                    <span>{t('0 Clear', '0 Quang')}</span>
+                    <span>{t('35 Monsoon', '35 Gió mùa')}</span>
+                    <span>{t('60 Storm', '60 Bão')}</span>
                   </div>
                 </div>
 
                 {/* Rendering & Point Cloud Options */}
                 <div className="p-3 rounded-sm bg-[#21272a] border border-[#343a3f] space-y-3">
                   <div className="text-[10px] font-mono-tech uppercase tracking-wider text-[#a2a9b0]">
-                    Point Cloud Palette
+                    {t('Point Cloud Palette', 'Bảng màu Point Cloud')}
                   </div>
                   <div className="grid grid-cols-2 gap-1.5">
                     {(['cinema', 'physics', 'intensity', 'height'] as ColorMode[]).map((m) => (
@@ -382,7 +385,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
                             : 'bg-[#121619] border-[#343a3f] text-[#a2a9b0] hover:text-white'
                         }`}
                       >
-                        {m}
+                        {t(m, ({ cinema: 'điện ảnh', physics: 'vật lý', intensity: 'intensity', height: 'độ cao' } as Record<ColorMode, string>)[m])}
                       </button>
                     ))}
                   </div>
@@ -390,14 +393,14 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
                   {activeTab === '3d' && (
                     <div className="space-y-1.5 pt-1">
                       <div className="text-[10px] font-mono-tech uppercase tracking-wider text-[#a2a9b0] flex items-center gap-1">
-                        <Eye className="w-3 h-3" /> Detector Overlay
+                        <Eye className="w-3 h-3" /> {t('Detector Overlay', 'Lớp phủ Detector')}
                       </div>
                       <div className="grid grid-cols-2 gap-1.5">
                         {(
                           [
-                            { id: 'compare', label: 'Compare' },
-                            { id: 'e5', label: 'E5_v2 Only' },
-                            { id: 'e0', label: 'E0 Only' },
+                            { id: 'compare', label: t('Compare', 'So sánh') },
+                            { id: 'e5', label: t('E5_v2 Only', 'Chỉ E5_v2') },
+                            { id: 'e0', label: t('E0 Only', 'Chỉ E0') },
                             { id: 'gt', label: 'Ground Truth' },
                           ] as { id: DetectorView; label: string }[]
                         ).map((opt) => (
@@ -419,7 +422,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
 
                   <div className="space-y-1 pt-1">
                     <div className="flex justify-between text-[11px] font-mono-tech text-[#a2a9b0]">
-                      <span>Point Size</span>
+                      <span>{t('Point Size', 'Kích thước điểm')}</span>
                       <span className="text-white">{pointSize.toFixed(2)}</span>
                     </div>
                     <input
@@ -438,14 +441,14 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
                 <div className="p-3 rounded-sm bg-[#21272a] border border-[#343a3f] space-y-2.5">
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] font-mono-tech uppercase tracking-wider text-[#a2a9b0]">
-                      VN Actor Injection
+                      {t('VN Actor Injection', 'Object Insertion VN')}
                     </span>
                     {extraBoxes.length > 0 && (
                       <button
                         onClick={() => setExtraBoxes([])}
                         className="text-[10px] font-mono-tech text-red-400 hover:text-red-300 flex items-center gap-1 cursor-pointer"
                       >
-                        <RotateCcw className="w-3 h-3" /> Reset ({extraBoxes.length})
+                        <RotateCcw className="w-3 h-3" /> {t('Reset', 'Đặt lại')} ({extraBoxes.length})
                       </button>
                     )}
                   </div>
@@ -454,13 +457,13 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
                       onClick={() => injectVnActor('motorbike')}
                       className="py-1.5 px-2 rounded-sm bg-[#121619] hover:bg-[#1a2228] border border-[#00FF66]/45 text-[#00FF66] text-[11px] font-mono-tech flex items-center justify-center gap-1 cursor-pointer"
                     >
-                      <Plus className="w-3 h-3" /> Motorbike
+                      <Plus className="w-3 h-3" /> {t('Motorbike', 'Xe máy')}
                     </button>
                     <button
                       onClick={() => injectVnActor('pedestrian')}
                       className="py-1.5 px-2 rounded-sm bg-[#121619] hover:bg-[#1a2228] border border-amber-400/45 text-amber-300 text-[11px] font-mono-tech flex items-center justify-center gap-1 cursor-pointer"
                     >
-                      <Plus className="w-3 h-3" /> Pedestrian
+                      <Plus className="w-3 h-3" /> {t('Pedestrian', 'Người đi bộ')}
                     </button>
                   </div>
                 </div>
@@ -495,12 +498,12 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
                 <div className="absolute top-3 left-3 z-10 bg-[#21272a]/92 backdrop-blur-md border border-[#343a3f] rounded-sm px-3 py-2 space-y-1 pointer-events-none">
                   <div className="flex items-center gap-2 text-[11px] font-mono-tech text-red-400 uppercase tracking-wider">
                     <span className="w-2 h-2 rounded-full bg-red-500" />
-                    E0 · Clear-Only Baseline
+                    {t('E0 · Clear-Only Baseline', 'E0 · Baseline chỉ trời quang')}
                   </div>
                   <div className="text-xs font-mono-tech text-slate-200">
-                    Detected: <strong className="text-white">{e0Count}</strong> / {gtCount} GT ·{' '}
+                    {t('Detected', 'Phát hiện')}: <strong className="text-white">{e0Count}</strong> / {gtCount} GT ·{' '}
                     <span className="text-red-400">
-                      Missed: {Math.max(0, gtCount - e0Count)}
+                      {t('Missed', 'Bỏ sót')}: {Math.max(0, gtCount - e0Count)}
                     </span>
                   </div>
                 </div>
@@ -530,9 +533,9 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
                     E5_v2 · LiDARSynthV Engine
                   </div>
                   <div className="text-xs font-mono-tech text-slate-200">
-                    Detected: <strong className="text-[#00FF66]">{e5Count}</strong> / {gtCount} GT ·{' '}
+                    {t('Detected', 'Phát hiện')}: <strong className="text-[#00FF66]">{e5Count}</strong> / {gtCount} GT ·{' '}
                     <span className="text-[#00E0FF]">
-                      {deltaBoxes >= 0 ? `+${deltaBoxes}` : deltaBoxes} vs E0
+                      {deltaBoxes >= 0 ? `+${deltaBoxes}` : deltaBoxes} {t('vs E0', 'so với E0')}
                     </span>
                   </div>
                 </div>
@@ -540,16 +543,16 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
                 {/* Top-Right Compact Legend */}
                 <div className="absolute top-3 right-3 z-10 bg-[#21272a]/90 backdrop-blur-md border border-[#343a3f] rounded-sm px-2.5 py-2 text-[10px] font-mono-tech space-y-1 text-slate-300 pointer-events-none">
                   <div className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-xs bg-[#00FF66]" /> Motorbike ({classCounts.motorbike})
+                    <span className="w-2 h-2 rounded-xs bg-[#00FF66]" /> {t('Motorbike', 'Xe máy')} ({classCounts.motorbike})
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-xs bg-[#00E0FF]" /> Car ({classCounts.car})
+                    <span className="w-2 h-2 rounded-xs bg-[#00E0FF]" /> {t('Car', 'Ô tô')} ({classCounts.car})
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-xs bg-amber-400" /> Pedestrian ({classCounts.pedestrian})
+                    <span className="w-2 h-2 rounded-xs bg-amber-400" /> {t('Pedestrian', 'Người đi bộ')} ({classCounts.pedestrian})
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-xs bg-red-500" /> Missed by E0
+                    <span className="w-2 h-2 rounded-xs bg-red-500" /> {t('Missed by E0', 'E0 bỏ sót')}
                   </div>
                 </div>
               </div>
@@ -576,25 +579,25 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
               <div className="absolute top-3 right-3 z-10 w-64 bg-[#21272a]/92 backdrop-blur-md border border-[#343a3f] rounded-sm p-3 space-y-2.5 text-xs font-mono-tech">
                 <div className="flex items-center justify-between border-b border-[#343a3f] pb-1.5">
                   <span className="text-[11px] text-[#00E0FF] uppercase tracking-wider">
-                    Frame Telemetry
+                    {t('Frame Telemetry', 'Telemetry của Frame')}
                   </span>
                   <span className="text-[10px] text-[#00FF66]">LIVE</span>
                 </div>
                 <div className="grid grid-cols-2 gap-y-1.5 text-[11px]">
                   <span className="text-[#a2a9b0]">Scene</span>
                   <span className="text-right text-white truncate">{currentSceneMeta.id}</span>
-                  <span className="text-[#a2a9b0]">Raw Points</span>
+                  <span className="text-[#a2a9b0]">{t('Raw Points', 'Số điểm gốc')}</span>
                   <span className="text-right text-white">
                     {(manifest?.num_points ?? 0).toLocaleString()}
                   </span>
-                  <span className="text-[#a2a9b0]">Rain Rate</span>
+                  <span className="text-[#a2a9b0]">{t('Rain Rate', 'Lượng mưa')}</span>
                   <span className="text-right text-[#00E0FF]">{liveRainMmH} mm/h</span>
                   <span className="text-[#a2a9b0]">E0 Baseline</span>
-                  <span className="text-right text-red-400">{e0Count} boxes</span>
+                  <span className="text-right text-red-400">{e0Count} {t('boxes', 'box')}</span>
                   <span className="text-[#a2a9b0]">E5_v2 LiDARSynthV</span>
-                  <span className="text-right text-[#00FF66]">{e5Count} boxes</span>
+                  <span className="text-right text-[#00FF66]">{e5Count} {t('boxes', 'box')}</span>
                   <span className="text-[#a2a9b0]">Ground Truth</span>
-                  <span className="text-right text-white">{gtCount} boxes</span>
+                  <span className="text-right text-white">{gtCount} {t('boxes', 'box')}</span>
                 </div>
               </div>
             </div>
@@ -606,11 +609,17 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
               <div className="flex items-center justify-between bg-[#21272a] border border-[#343a3f] rounded-sm px-4 py-2.5">
                 <div className="space-y-0.5">
                   <div className="text-xs font-semibold text-white">
-                    Auto-Generated 3D Bounding-Box Manifest (7-DOF LiDAR Coordinates)
+                    {t(
+                      'Auto-Generated 3D Bounding-Box Manifest (7-DOF LiDAR Coordinates)',
+                      'Manifest 3D Bounding Box tự sinh (Coordinate System LiDAR 7-DOF)',
+                    )}
                   </div>
                   <div className="text-[11px] font-mono-tech text-[#a2a9b0]">
-                    {manifest?.scene_id ?? '...'} · {gtCount} GT boxes · {extraBoxes.length} live
-                    inserted · 100% deterministic
+                    {manifest?.scene_id ?? '...'} ·{' '}
+                    {t(
+                      `${gtCount} GT boxes · ${extraBoxes.length} live inserted · 100% deterministic`,
+                      `${gtCount} box GT · ${extraBoxes.length} chèn trực tiếp · 100% tất định`,
+                    )}
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -620,11 +629,11 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
                   >
                     {copiedJson ? (
                       <>
-                        <Check className="w-3.5 h-3.5 text-[#00FF66]" /> Copied
+                        <Check className="w-3.5 h-3.5 text-[#00FF66]" /> {t('Copied', 'Đã sao chép')}
                       </>
                     ) : (
                       <>
-                        <Copy className="w-3.5 h-3.5" /> Copy JSON
+                        <Copy className="w-3.5 h-3.5" /> {t('Copy JSON', 'Sao chép JSON')}
                       </>
                     )}
                   </button>
@@ -632,12 +641,12 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
                     onClick={handleDownloadJson}
                     className="px-3 py-1.5 rounded-sm bg-[#00E0FF] text-black font-semibold text-xs flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Download className="w-3.5 h-3.5" /> Download
+                    <Download className="w-3.5 h-3.5" /> {t('Download', 'Tải xuống')}
                   </button>
                 </div>
               </div>
               <pre className="flex-1 overflow-auto bg-black border border-[#343a3f] rounded-sm p-4 font-mono-tech text-xs text-slate-300 leading-relaxed select-text">
-                {exportPayload || 'Loading scene manifest...'}
+                {exportPayload || t('Loading scene manifest...', 'Đang tải manifest của scene...')}
               </pre>
             </div>
           )}
@@ -653,7 +662,12 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
           {(activeTab === '3d' || activeTab === 'split') && (loading || loadError) && (
             <div className="absolute inset-0 z-20 bg-black/75 flex items-center justify-center">
               <div className="px-4 py-3 rounded-sm bg-[#21272a] border border-[#343a3f] text-xs font-mono-tech text-slate-200">
-                {loadError ? `Error: ${loadError}` : `Loading ${currentSceneMeta.id} point cloud...`}
+                {loadError
+                  ? `${t('Error', 'Lỗi')}: ${loadError}`
+                  : t(
+                      `Loading ${currentSceneMeta.id} point cloud...`,
+                      `Đang tải point cloud ${currentSceneMeta.id}...`,
+                    )}
               </div>
             </div>
           )}
@@ -668,14 +682,14 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
                     setSceneIdx((prev) => (prev - 1 + REAL_DEMO_SCENES.length) % REAL_DEMO_SCENES.length)
                   }
                   className="p-1.5 rounded-sm bg-[#21272a] hover:bg-[#2c3438] border border-[#343a3f] text-slate-200 cursor-pointer"
-                  title="Previous scene"
+                  title={t('Previous scene', 'Scene trước')}
                 >
                   <SkipBack className="w-3.5 h-3.5" />
                 </button>
                 <button
                   onClick={() => setAutoPlayScenes((v) => !v)}
                   className="p-1.5 rounded-sm bg-[#00E0FF] hover:bg-[#38e8ff] text-black cursor-pointer"
-                  title={autoPlayScenes ? 'Pause scene cycle' : 'Auto-cycle scenes'}
+                  title={autoPlayScenes ? t('Pause scene cycle', 'Dừng chuyển scene') : t('Auto-cycle scenes', 'Tự động chuyển scene')}
                 >
                   {autoPlayScenes ? (
                     <Pause className="w-3.5 h-3.5" />
@@ -686,7 +700,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
                 <button
                   onClick={() => setSceneIdx((prev) => (prev + 1) % REAL_DEMO_SCENES.length)}
                   className="p-1.5 rounded-sm bg-[#21272a] hover:bg-[#2c3438] border border-[#343a3f] text-slate-200 cursor-pointer"
-                  title="Next scene"
+                  title={t('Next scene', 'Scene tiếp theo')}
                 >
                   <SkipForward className="w-3.5 h-3.5" />
                 </button>
@@ -697,7 +711,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
                     <button
                       key={s.id}
                       onClick={() => setSceneIdx(idx)}
-                      title={s.title}
+                      title={t(s.title, s.titleVi)}
                       className={`h-2 flex-1 rounded-xs transition-colors cursor-pointer ${
                         idx === sceneIdx
                           ? 'bg-[#00E0FF]'
@@ -711,7 +725,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
 
                 <span className="text-[11px] font-mono-tech text-[#a2a9b0] truncate">
                   {sceneIdx + 1}/{REAL_DEMO_SCENES.length} ·{' '}
-                  <span className="text-slate-200">{currentSceneMeta.title}</span>
+                  <span className="text-slate-200">{t(currentSceneMeta.title, currentSceneMeta.titleVi)}</span>
                 </span>
               </div>
 
@@ -721,7 +735,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
                   [
                     { id: 'ego3d', label: 'Ego 3D' },
                     { id: 'bev', label: 'BEV' },
-                    { id: 'orbit', label: 'Orbit' },
+                    { id: 'orbit', label: t('Orbit', 'Quỹ đạo') },
                     { id: 'flythrough', label: 'FPV' },
                   ] as { id: CameraPreset; label: string }[]
                 ).map((cam) => (
