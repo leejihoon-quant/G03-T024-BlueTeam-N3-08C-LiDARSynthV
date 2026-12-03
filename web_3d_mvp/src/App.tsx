@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { LandingPage } from './pages/LandingPage';
-import { FoxgloveStudio } from './pages/FoxgloveStudio';
+import { FoxgloveStudio, type StudioTab } from './pages/FoxgloveStudio';
 import { LaunchVideoPlayer } from './components/LaunchVideoPlayer';
 import type { AppRoute } from './types';
 
@@ -11,9 +11,17 @@ function routeFromHash(): AppRoute {
   return 'landing';
 }
 
+const STUDIO_TABS: StudioTab[] = ['split', '3d', 'annotate', 'json', 'roi'];
+
+/** Deep link: #/studio/annotate opens the studio on that tab. */
+function tabFromHash(): StudioTab {
+  const sub = window.location.hash.replace(/^#\/?studio\/?/i, '').toLowerCase() as StudioTab;
+  return STUDIO_TABS.includes(sub) ? sub : 'split';
+}
+
 export const App: React.FC = () => {
   const [route, setRoute] = useState<AppRoute>(() => routeFromHash());
-  const [studioTab, setStudioTab] = useState<'3d' | 'split' | 'json' | 'roi'>('split');
+  const [studioTab, setStudioTab] = useState<StudioTab>(() => tabFromHash());
 
   useEffect(() => {
     const onHashChange = () => setRoute(routeFromHash());

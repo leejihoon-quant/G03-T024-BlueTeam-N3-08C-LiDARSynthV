@@ -38,6 +38,6 @@ export interface SceneManifest {
 }
 
 export type ColorMode = 'cinema' | 'physics' | 'intensity' | 'height';
-export type DetectorView = 'compare' | 'e5' | 'e0' | 'e0_missed' | 'gt' | 'none';
+export type DetectorView = 'compare' | 'e5' | 'e0' | 'e0_missed' | 'gt' | 'annotate' | 'none';
 export type CameraPreset = 'ego3d' | 'bev' | 'orbit' | 'flythrough';
 export type AppRoute = 'landing' | 'studio' | 'video';
