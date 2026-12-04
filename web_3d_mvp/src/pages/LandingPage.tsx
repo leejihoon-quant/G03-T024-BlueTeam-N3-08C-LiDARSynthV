@@ -62,22 +62,18 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             onClick={() => scrollToSection('top')}
             className="flex items-center gap-2.5 group cursor-pointer"
           >
-            <div
-              className={`w-8 h-8 rounded-full flex items-center justify-center font-display font-bold text-sm border ${
-                scrolled
-                  ? 'bg-[#0A092F] text-[#00E0FF] border-[#0A092F]'
-                  : 'bg-white/10 text-[#00E0FF] border-white/25'
-              }`}
-            >
-              V
-            </div>
-            <span
-              className={`font-display font-semibold text-lg tracking-[-0.04em] ${
-                scrolled ? 'text-[#0A092F]' : 'text-white'
-              }`}
-            >
-              LiDARSynth<span className="text-[#00E0FF]">V</span>
-            </span>
+            {scrolled ? (
+              // The wordmark's white "LiDAR" disappears on the light scrolled header,
+              // so show the round mark with dark text there instead.
+              <>
+                <img src="/brand/logo-mark.png" alt="" className="w-9 h-9 select-none" draggable={false} />
+                <span className="font-display font-semibold text-lg tracking-[-0.04em] text-[#0A092F]">
+                  LiDARSynth<span className="text-[#00E0FF]">V</span>
+                </span>
+              </>
+            ) : (
+              <img src="/brand/logo-wordmark.png" alt="LiDARSynthV" className="h-9 w-auto select-none" draggable={false} />
+            )}
           </button>
 
           <nav className="hidden md:flex items-center gap-8 text-sm font-medium">

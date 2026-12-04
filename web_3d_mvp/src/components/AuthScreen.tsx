@@ -319,13 +319,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onBackLanding }) => {
           <button
             type="button"
             onClick={onBackLanding}
-            className="absolute top-8 left-8 flex items-center gap-2.5 font-display font-medium text-lg tracking-[0.04em] text-white cursor-pointer group"
+            className="absolute top-7 left-7 cursor-pointer"
             title={t('Back to home', 'Về trang chủ')}
           >
-            <span className="w-2.5 h-2.5 rounded-full bg-[#00E0FF] shadow-[0_0_12px_#00E0FF]" />
-            <span>
-              LiDARSynth<span className="text-[#00E0FF]">V</span>
-            </span>
+            <img src="/brand/logo-wordmark.png" alt="LiDARSynthV" className="h-10 w-auto select-none" draggable={false} />
           </button>
           <div className="absolute left-8 bottom-10 max-w-md pointer-events-none">
             <p className="text-xs font-mono-tech uppercase tracking-[0.2em] text-[#a2a9b0] mb-4">

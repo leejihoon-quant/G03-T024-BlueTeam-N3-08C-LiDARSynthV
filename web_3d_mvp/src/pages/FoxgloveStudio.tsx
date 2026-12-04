@@ -525,9 +525,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ initialTab = 'sp
           </button>
           <span className="h-4 w-px bg-[#343a3f]" />
           <div className="flex items-center gap-1.5 font-display font-semibold text-sm tracking-[-0.03em] truncate">
-            <span>
-              LiDARSynth<span className="text-[#00E0FF]">V</span>
-            </span>
+            <img src="/brand/logo-wordmark.png" alt="LiDARSynthV" className="h-6 w-auto shrink-0 select-none" draggable={false} />
             <span className="text-[11px] font-mono-tech font-normal text-[#a2a9b0] px-1.5 py-0.5 rounded-sm bg-[#21272a] border border-[#343a3f]">
               STUDIO
             </span>
