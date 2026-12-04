@@ -3,6 +3,7 @@ import { Play, Pause, RotateCcw, Maximize2, Minimize2, ArrowLeft } from 'lucide-
 import { LidarViewport } from './LidarViewport';
 import { WORLDQUANT_JSON_STREAM } from '../data/realMetrics';
 import type { SceneManifest } from '../types';
+import { LangToggle, useI18n } from '../i18n';
 
 interface LaunchVideoPlayerProps {
   embedded?: boolean;
@@ -17,6 +18,7 @@ export const LaunchVideoPlayer: React.FC<LaunchVideoPlayerProps> = ({
   onExit,
   onLaunchStudio,
 }) => {
+  const { t } = useI18n();
   const [timeSec, setTimeSec] = useState<number>(embedded ? 13.0 : 0.0);
   const [playing, setPlaying] = useState<boolean>(true);
   const [cleanRecordMode, setCleanRecordMode] = useState<boolean>(false);
@@ -134,22 +136,36 @@ export const LaunchVideoPlayer: React.FC<LaunchVideoPlayerProps> = ({
       {act === 1 && (
         <div className="absolute inset-0 bg-black/80 flex flex-col items-center justify-center px-8 text-center">
           <p className="font-mono-tech text-[11px] uppercase tracking-[0.28em] text-[#00E0FF] mb-6">
-            01 / THE QUESTION
+            {t('01 / THE QUESTION', '01 / CÂU HỎI')}
           </p>
           {timeSec < 4.5 && (
             <h2 className="font-display text-3xl md:text-6xl font-light tracking-[-0.04em] max-w-4xl leading-tight">
-              Every year, 1.19 million lives are lost on the road.
+              {t(
+                'Every year, 1.19 million lives are lost on the road.',
+                'Mỗi năm, 1,19 triệu người thiệt mạng vì tai nạn giao thông.',
+              )}
             </h2>
           )}
           {timeSec >= 4.5 && timeSec < 8.5 && (
             <h2 className="font-display text-3xl md:text-6xl font-light tracking-[-0.04em] max-w-4xl leading-tight">
-              In Vietnam&apos;s monsoon nights, cameras go blind—and motorbikes weave inches from danger.
+              {t(
+                "In Vietnam's monsoon nights, cameras go blind—and motorbikes weave inches from danger.",
+                'Trong những đêm mưa gió mùa ở Việt Nam, camera trở nên "mù"—và xe máy len lỏi chỉ cách hiểm họa trong gang tấc.',
+              )}
             </h2>
           )}
           {timeSec >= 8.5 && (
             <h2 className="font-display text-4xl md:text-7xl font-normal tracking-[-0.05em] max-w-5xl leading-tight">
-              Can we engineer a world of{' '}
-              <span className="text-[#00E0FF]">safer vision</span>?
+              {t(
+                <>
+                  Can we engineer a world of{' '}
+                  <span className="text-[#00E0FF]">safer vision</span>?
+                </>,
+                <>
+                  Liệu chúng ta có thể kiến tạo một thế giới với{' '}
+                  <span className="text-[#00E0FF]">tầm nhìn an toàn hơn</span>?
+                </>,
+              )}
             </h2>
           )}
         </div>
@@ -171,11 +187,12 @@ export const LaunchVideoPlayer: React.FC<LaunchVideoPlayerProps> = ({
           {!embedded && (
             <div className="absolute bottom-20 left-8 font-mono-tech text-xs space-y-1 text-white/90">
               <div className="text-[11px] text-[#00FF66] uppercase tracking-widest">
-                SE ASIA MONSOON PROXY · REAL SINGAPORE SCAN
+                {t('SE ASIA MONSOON PROXY · REAL SINGAPORE SCAN', 'ĐẠI DIỆN GIÓ MÙA ĐÔNG NAM Á · BẢN QUÉT THẬT SINGAPORE')}
               </div>
               <div>Lat 1.2966° N &nbsp;·&nbsp; Lon 103.7764° E</div>
               <div className="text-[#00E0FF]">
-                BEER-LAMBERT RAIN: {liveRain.toFixed(1)} mm/h &nbsp;|&nbsp; WET ROAD: 90%
+                {t('BEER-LAMBERT RAIN', 'MƯA BEER-LAMBERT')}: {liveRain.toFixed(1)} mm/h &nbsp;|&nbsp;{' '}
+                {t('WET ROAD', 'ĐƯỜNG ƯỚT')}: 90%
               </div>
             </div>
           )}
@@ -183,9 +200,11 @@ export const LaunchVideoPlayer: React.FC<LaunchVideoPlayerProps> = ({
           {!embedded && (
             <div className="absolute top-1/2 left-8 -translate-y-1/2 max-w-lg">
               <div className="font-display text-3xl md:text-5xl font-medium tracking-[-0.05em] leading-[1.05]">
-                Physics-driven tropical rain.
+                {t('Physics-driven tropical rain.', 'Mưa nhiệt đới dựa trên vật lý.')}
                 <br />
-                <span className="text-[#00FF66]">Zero manual box drawing.</span>
+                <span className="text-[#00FF66]">
+                  {t('Zero manual box drawing.', 'Không cần vẽ box thủ công.')}
+                </span>
               </div>
             </div>
           )}
@@ -198,15 +217,16 @@ export const LaunchVideoPlayer: React.FC<LaunchVideoPlayerProps> = ({
           <div className="max-w-5xl w-full grid grid-cols-1 md:grid-cols-12 gap-8 items-center">
             <div className="md:col-span-5 space-y-4">
               <div className="font-mono-tech text-[11px] uppercase tracking-[0.25em] text-[#00E0FF]">
-                03 / VERIFIED PHYSICS FIDELITY
+                {t('03 / VERIFIED PHYSICS FIDELITY', '03 / ĐỘ TRUNG THỰC VẬT LÝ ĐÃ XÁC THỰC')}
               </div>
               <h2 className="font-display text-3xl md:text-5xl font-medium tracking-[-0.05em] leading-[1.05]">
-                +77.38% closer to real tropical rain.
+                {t('+77.38% closer to real tropical rain.', 'Sát mưa nhiệt đới thật hơn 77.38%.')}
               </h2>
               <p className="font-editorial text-sm md:text-base text-white/75 leading-relaxed">
-                Calibrated against real Southeast Asian rain scans via Jensen-Shannon Divergence
-                (js_range = 0.0004). Every synthetic scan exports a reproducible JSON manifest and
-                100% accurate 3D bounding boxes.
+                {t(
+                  'Calibrated against real Southeast Asian rain scans via Jensen-Shannon Divergence (js_range = 0.0004). Every synthetic scan exports a reproducible JSON manifest and 100% accurate 3D bounding boxes.',
+                  'Được calibration với các bản quét mưa thật ở Đông Nam Á bằng Jensen-Shannon Divergence (js_range = 0.0004). Mỗi bản quét tổng hợp xuất ra một manifest JSON có thể tái lập và 3D bounding box chính xác 100%.',
+                )}
               </p>
             </div>
             <div className="md:col-span-7 h-72 md:h-96 overflow-hidden border border-white/15 bg-black/85 p-4 relative rounded-sm">
@@ -226,25 +246,30 @@ export const LaunchVideoPlayer: React.FC<LaunchVideoPlayerProps> = ({
           <div className="flex items-start justify-between">
             <div className="bg-black/80 border border-white/15 px-4 py-3 rounded-sm backdrop-blur-md">
               <div className="font-mono-tech text-[10px] uppercase tracking-[0.2em] text-[#00E0FF]">
-                04 / REAL SINGAPORE RAIN PROOF · sg_true_rain_1
+                {t('04 / REAL SINGAPORE RAIN PROOF', '04 / BẰNG CHỨNG TRÊN MƯA THẬT SINGAPORE')} · sg_true_rain_1
               </div>
               <div className="font-display text-xl md:text-2xl font-medium mt-1">
-                E0 Baseline: <span className="text-red-400">18/61 boxes</span> &nbsp;→&nbsp;{' '}
+                E0 Baseline: <span className="text-red-400">18/61 {t('boxes', 'box')}</span> &nbsp;→&nbsp;{' '}
                 LiDARSynth<span className="text-[#00E0FF]">V</span>:{' '}
-                <span className="text-[#00FF66]">50/61 boxes (+32 Moto/Ped)</span>
+                <span className="text-[#00FF66]">
+                  {t('50/61 boxes (+32 Moto/Ped)', '50/61 box (+32 xe máy/người đi bộ)')}
+                </span>
               </div>
             </div>
           </div>
 
           <div className="flex flex-wrap gap-3 font-mono-tech text-xs">
             <div className="bg-black/85 border border-[#00FF66]/40 px-3.5 py-2 rounded-sm">
-              SG Rain Motorbike AP: <strong className="text-[#00FF66]">9.29 (9.2× E0)</strong>
+              {t('SG Rain Motorbike AP', 'AP xe máy mưa SG')}: <strong className="text-[#00FF66]">9.29 (9.2× E0)</strong>
             </div>
             <div className="bg-black/85 border border-[#00E0FF]/40 px-3.5 py-2 rounded-sm">
-              0–15m Braking Zone Car AP: <strong className="text-[#00E0FF]">90.96%</strong>
+              {t('0–15m Braking Zone Car AP', 'AP ô tô vùng phanh 0–15m')}: <strong className="text-[#00E0FF]">90.96%</strong>
             </div>
             <div className="bg-black/85 border border-red-500/40 px-3.5 py-2 rounded-sm text-red-300">
-              Red Wireframes = Vulnerable Road Users Missed by E0
+              {t(
+                'Red Wireframes = Vulnerable Road Users Missed by E0',
+                'Khung đỏ = người tham gia giao thông dễ bị tổn thương mà E0 bỏ sót',
+              )}
             </div>
           </div>
         </div>
@@ -260,7 +285,7 @@ export const LaunchVideoPlayer: React.FC<LaunchVideoPlayerProps> = ({
             Vision · Vietnam · VinFast
           </div>
           <p className="mt-6 font-editorial text-lg md:text-2xl text-white/80 tracking-tight">
-            For a Clearer Autonomous Vision.
+            {t('For a Clearer Autonomous Vision.', 'Vì một tầm nhìn tự hành rõ nét hơn.')}
           </p>
         </div>
       )}
@@ -274,7 +299,7 @@ export const LaunchVideoPlayer: React.FC<LaunchVideoPlayerProps> = ({
                 onClick={onExit}
                 className="px-2.5 py-1 text-xs font-mono-tech text-[#c1c7cd] hover:text-white border border-[#343a3f] rounded-sm flex items-center gap-1"
               >
-                <ArrowLeft className="w-3.5 h-3.5" /> Landing
+                <ArrowLeft className="w-3.5 h-3.5" /> {t('Landing', 'Trang chủ')}
               </button>
             )}
             <button
@@ -282,7 +307,7 @@ export const LaunchVideoPlayer: React.FC<LaunchVideoPlayerProps> = ({
               className="px-3 py-1 bg-[#00E0FF] text-black font-semibold text-xs rounded-sm flex items-center gap-1.5"
             >
               {playing ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-              {playing ? 'Pause' : 'Play'}
+              {playing ? t('Pause', 'Tạm dừng') : t('Play', 'Phát')}
             </button>
             <button
               onClick={() => {
@@ -290,23 +315,23 @@ export const LaunchVideoPlayer: React.FC<LaunchVideoPlayerProps> = ({
                 setPlaying(true);
               }}
               className="p-1.5 text-[#c1c7cd] hover:text-white border border-[#343a3f] rounded-sm"
-              title="Restart 60s Film"
+              title={t('Restart 60s Film', 'Phát lại phim 60s')}
             >
               <RotateCcw className="w-3.5 h-3.5" />
             </button>
             <span className="font-mono-tech text-xs text-[#00E0FF] ml-2">
-              {timeSec.toFixed(1)}s / 60.0s (Act {act}/5)
+              {timeSec.toFixed(1)}s / 60.0s ({t('Act', 'Phần')} {act}/5)
             </span>
           </div>
 
           {/* Act Jump Pills */}
           <div className="flex items-center gap-1 font-mono-tech text-[11px]">
             {[
-              { n: 1, t: 0, lbl: '1. Question' },
+              { n: 1, t: 0, lbl: t('1. Question', '1. Câu hỏi') },
               { n: 2, t: 12, lbl: '2. LiDAR FPV' },
-              { n: 3, t: 26, lbl: '3. JSON Wall' },
+              { n: 3, t: 26, lbl: t('3. JSON Wall', '3. Bức tường JSON') },
               { n: 4, t: 38, lbl: '4. E0 vs E5' },
-              { n: 5, t: 52, lbl: '5. Reveal' },
+              { n: 5, t: 52, lbl: t('5. Reveal', '5. Hé lộ') },
             ].map((s) => (
               <button
                 key={s.n}
@@ -323,19 +348,23 @@ export const LaunchVideoPlayer: React.FC<LaunchVideoPlayerProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
+            <LangToggle variant="studio" />
             <button
               onClick={() => setCleanRecordMode(true)}
               className="px-2.5 py-1 text-xs font-mono-tech border border-[#00FF66]/60 text-[#00FF66] hover:bg-[#00FF66]/10 rounded-sm flex items-center gap-1.5"
-              title="Hide controls for clean OBS 60fps capture (press ESC to exit)"
+              title={t(
+                'Hide controls for clean OBS 60fps capture (press ESC to exit)',
+                'Ẩn thanh điều khiển để quay OBS 60fps sạch (nhấn ESC để thoát)',
+              )}
             >
-              <Maximize2 className="w-3.5 h-3.5" /> OBS Clean Record
+              <Maximize2 className="w-3.5 h-3.5" /> {t('OBS Clean Record', 'Quay OBS sạch')}
             </button>
             {onLaunchStudio && (
               <button
                 onClick={onLaunchStudio}
                 className="px-3 py-1 bg-white text-[#0A092F] font-semibold text-xs rounded-sm"
               >
-                Open 3D Studio →
+                {t('Open 3D Studio →', 'Mở 3D Studio →')}
               </button>
             )}
           </div>
@@ -348,7 +377,7 @@ export const LaunchVideoPlayer: React.FC<LaunchVideoPlayerProps> = ({
           onClick={() => setCleanRecordMode(false)}
           className="fixed bottom-3 right-3 opacity-20 hover:opacity-100 bg-black/80 border border-white/20 text-white text-[10px] font-mono-tech px-2 py-1 rounded-sm z-40 flex items-center gap-1 transition"
         >
-          <Minimize2 className="w-3 h-3" /> Show HUD
+          <Minimize2 className="w-3 h-3" /> {t('Show HUD', 'Hiện HUD')}
         </button>
       )}
     </div>

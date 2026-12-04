@@ -36,6 +36,11 @@
   font-family: 'Karla', 'Inter', system-ui, sans-serif;
 }
 
+/* Karla has no Vietnamese subset (stacked tone marks fall back glyph-by-glyph), so use Inter in VI mode */
+html[lang='vi'] .font-editorial {
+  font-family: 'Inter', system-ui, sans-serif;
+}
+
 .font-mono-tech {
   font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
 }

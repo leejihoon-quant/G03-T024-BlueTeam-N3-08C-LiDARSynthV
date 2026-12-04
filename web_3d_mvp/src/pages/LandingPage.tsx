@@ -11,6 +11,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { LaunchVideoPlayer } from '../components/LaunchVideoPlayer';
+import { LangToggle, useI18n } from '../i18n';
 import {
   REAL_BENCHMARK_ROWS,
   REAL_CALIBRATION_STATS,
@@ -26,6 +27,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   onOpenStudio,
   onOpenVideo,
 }) => {
+  const { t } = useI18n();
   const [scrolled, setScrolled] = useState(false);
 
   useEffect(() => {
@@ -60,29 +62,25 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             onClick={() => scrollToSection('top')}
             className="flex items-center gap-2.5 group cursor-pointer"
           >
-            <div
-              className={`w-8 h-8 rounded-full flex items-center justify-center font-display font-bold text-sm border ${
-                scrolled
-                  ? 'bg-[#0A092F] text-[#00E0FF] border-[#0A092F]'
-                  : 'bg-white/10 text-[#00E0FF] border-white/25'
-              }`}
-            >
-              V
-            </div>
-            <span
-              className={`font-display font-semibold text-lg tracking-[-0.04em] ${
-                scrolled ? 'text-[#0A092F]' : 'text-white'
-              }`}
-            >
-              LiDARSynth<span className="text-[#00E0FF]">V</span>
-            </span>
+            {scrolled ? (
+              // The wordmark's white "LiDAR" disappears on the light scrolled header,
+              // so show the round mark with dark text there instead.
+              <>
+                <img src="/brand/logo-mark.png" alt="" className="w-9 h-9 select-none" draggable={false} />
+                <span className="font-display font-semibold text-lg tracking-[-0.04em] text-[#0A092F]">
+                  LiDARSynth<span className="text-[#00E0FF]">V</span>
+                </span>
+              </>
+            ) : (
+              <img src="/brand/logo-wordmark.png" alt="LiDARSynthV" className="h-9 w-auto select-none" draggable={false} />
+            )}
           </button>
 
           <nav className="hidden md:flex items-center gap-8 text-sm font-medium">
             {[
-              { id: 'vision', label: 'Vision' },
-              { id: 'physics', label: 'Physics Engine' },
-              { id: 'benchmarks', label: 'True-Rain Benchmarks' },
+              { id: 'vision', label: t('Vision', 'Tầm nhìn') },
+              { id: 'physics', label: t('Physics Engine', 'Engine vật lý') },
+              { id: 'benchmarks', label: t('True-Rain Benchmarks', 'Benchmark mưa thật') },
             ].map((item) => (
               <button
                 key={item.id}
@@ -106,10 +104,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   : 'text-white/85 hover:text-white'
               }`}
             >
-              Launch Film
+              {t('Launch Film', 'Phim ra mắt')}
             </button>
           </nav>
 
+          <div className="flex items-center gap-3">
+          <LangToggle variant={scrolled ? 'light' : 'dark'} />
           <button
             type="button"
             onClick={() => onOpenStudio('synth')}
@@ -119,9 +119,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 : 'bg-white text-[#0A092F] border-white'
             }`}
           >
-            Launch Studio
+            {t('Launch Studio', 'Mở Studio')}
             <ArrowRight className="w-4 h-4" />
           </button>
+          </div>
         </div>
       </header>
 
@@ -148,19 +149,32 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <div className="max-w-3xl space-y-6">
             <div className="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-white/10 backdrop-blur-md border border-white/15 text-[11px] font-mono-tech tracking-[0.14em] uppercase text-[#00E0FF]">
               <span className="w-1.5 h-1.5 rounded-full bg-[#00FF66] animate-pulse" />
-              Physics-Driven 3D LiDAR Synthesis · Vietnam &amp; VinFast
+              {t(
+                'Physics-Driven 3D LiDAR Synthesis · Vietnam & VinFast',
+                'Tổng hợp 3D LiDAR dựa trên vật lý · Việt Nam & VinFast',
+              )}
             </div>
 
             <h1 className="font-display font-medium text-5xl sm:text-6xl lg:text-[74px] leading-[1.02] tracking-[-0.06em] text-white">
-              For a Clearer
-              <br />
-              Autonomous <span className="text-[#00E0FF]">V</span>ision.
+              {t(
+                <>
+                  For a Clearer
+                  <br />
+                  Autonomous <span className="text-[#00E0FF]">V</span>ision.
+                </>,
+                <>
+                  Vì một tầm nhìn
+                  <br />
+                  tự hành rõ nét hơn<span className="text-[#00E0FF]">.</span>
+                </>,
+              )}
             </h1>
 
             <p className="text-base sm:text-lg text-slate-300 max-w-2xl leading-relaxed">
-              Monsoon downpours, wet specular asphalt, and dense motorbike traffic blind clear-weather
-              autonomous detectors. LiDARSynthV synthesizes physically calibrated rain and ground-aligned
-              Southeast Asian road users directly in 3D point clouds—with 100% automatic 3D labels.
+              {t(
+                'Monsoon downpours, wet specular asphalt, and dense motorbike traffic blind clear-weather autonomous detectors. LiDARSynthV synthesizes physically calibrated rain and ground-aligned Southeast Asian road users directly in 3D point clouds—with 100% automatic 3D labels.',
+                'Mưa gió mùa xối xả, mặt đường ướt phản xạ gương và mật độ xe máy dày đặc khiến các detector tự hành huấn luyện trong thời tiết khô ráo bị "mù". LiDARSynthV tổng hợp mưa đã được calibration theo vật lý và chèn người tham gia giao thông Đông Nam Á bám sát mặt đường trực tiếp vào point cloud 3D—kèm 100% label 3D tự động.',
+              )}
             </p>
 
             <div className="flex flex-wrap items-center gap-3.5 pt-2">
@@ -168,7 +182,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 onClick={() => onOpenStudio('synth')}
                 className="wayve-pill px-6 py-3.5 rounded-[1.5em] bg-white text-[#0A092F] font-semibold text-sm flex items-center gap-2.5 cursor-pointer border border-white"
               >
-                Open Interactive 3D Studio
+                {t('Open Interactive 3D Studio', 'Mở 3D Studio tương tác')}
                 <ArrowRight className="w-4 h-4" />
               </button>
 
@@ -177,7 +191,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 className="px-6 py-3.5 rounded-[1.5em] bg-white/10 hover:bg-white/15 backdrop-blur-md text-white border border-white/30 hover:border-[#00E0FF] font-semibold text-sm flex items-center gap-2.5 transition-all cursor-pointer"
               >
                 <Play className="w-4 h-4 text-[#00E0FF] fill-current" />
-                Watch 60s Launch Film
+                {t('Watch 60s Launch Film', 'Xem phim ra mắt 60 giây')}
               </button>
             </div>
           </div>
@@ -189,7 +203,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 +77.38%
               </div>
               <div className="text-xs text-slate-400 mt-1">
-                Closer to real rain physics vs random noise (JS 0.0100)
+                {t(
+                  'Closer to real rain physics vs random noise (JS 0.0100)',
+                  'Sát vật lý mưa thật hơn so với random noise (JS 0.0100)',
+                )}
               </div>
             </div>
             <div>
@@ -197,7 +214,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 9.2×
               </div>
               <div className="text-xs text-slate-400 mt-1">
-                Motorbike AP gain in real Singapore rain vs clear baseline
+                {t(
+                  'Motorbike AP gain in real Singapore rain vs clear baseline',
+                  'Mức tăng AP xe máy dưới mưa thật Singapore so với baseline trời quang',
+                )}
               </div>
             </div>
             <div>
@@ -205,7 +225,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 90.96%
               </div>
               <div className="text-xs text-slate-400 mt-1">
-                0–15m critical braking-zone Car AP under real rain
+                {t(
+                  '0–15m critical braking-zone Car AP under real rain',
+                  'AP ô tô trong vùng phanh nguy hiểm 0–15m dưới mưa thật',
+                )}
               </div>
             </div>
             <div>
@@ -213,7 +236,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 100%
               </div>
               <div className="text-xs text-slate-400 mt-1">
-                Automatic 3D bounding-box labels (~14× faster than manual QA)
+                {t(
+                  'Automatic 3D bounding-box labels (~14× faster than manual QA)',
+                  'Label 3D bounding box tự động (nhanh hơn ~14× so với QA thủ công)',
+                )}
               </div>
             </div>
           </div>
@@ -226,28 +252,53 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-start">
             <div className="lg:col-span-5">
               <div className="text-xs font-mono-tech uppercase tracking-[0.16em] text-[#50BBCF] font-semibold mb-4">
-                01 / THE SAFETY GAP
+                {t('01 / THE SAFETY GAP', '01 / KHOẢNG TRỐNG AN TOÀN')}
               </div>
               <h2 className="font-display font-medium text-3xl sm:text-5xl leading-[1.06] tracking-[-0.05em] text-[#0A092F]">
-                Vietnam&apos;s monsoon night breaks clear-weather perception.
+                {t(
+                  "Vietnam's monsoon night breaks clear-weather perception.",
+                  'Đêm mưa gió mùa Việt Nam đánh gục hệ thống nhận thức chỉ quen trời quang.',
+                )}
               </h2>
             </div>
 
             <div className="lg:col-span-7 space-y-5 text-[#535353] text-base sm:text-lg leading-relaxed">
-              <p>
-                Autonomous driving stacks validated on dry Western highways fail rapidly on
-                Southeast Asian streets: tropical rainfall scatters 905 nm laser pulses, wet
-                asphalt causes specular signal dropouts, and closely packed motorbikes disappear
-                inside point-cloud noise. On real Singapore rain scans, a clear-weather detector
-                drops to just <strong className="text-[#0A092F]">1.01 Motorbike AP</strong>.
-              </p>
-              <p>
-                Collecting and manually annotating 3D LiDAR rain frames costs roughly{' '}
-                <strong className="text-[#0A092F]">114 seconds per bounding box</strong> and cannot
-                safely stage near-miss edge cases. <strong className="text-[#0A092F]">LiDARSynthV</strong>{' '}
-                turns every existing clear-weather fleet scan into calibrated monsoon training data
-                with exact ground-truth labels ready for CenterPoint-Pillars training.
-              </p>
+              {t(
+                <>
+                  <p>
+                    Autonomous driving stacks validated on dry Western highways fail rapidly on
+                    Southeast Asian streets: tropical rainfall scatters 905 nm laser pulses, wet
+                    asphalt causes specular signal dropouts, and closely packed motorbikes disappear
+                    inside point-cloud noise. On real Singapore rain scans, a clear-weather detector
+                    drops to just <strong className="text-[#0A092F]">1.01 Motorbike AP</strong>.
+                  </p>
+                  <p>
+                    Collecting and manually annotating 3D LiDAR rain frames costs roughly{' '}
+                    <strong className="text-[#0A092F]">114 seconds per bounding box</strong> and cannot
+                    safely stage near-miss edge cases. <strong className="text-[#0A092F]">LiDARSynthV</strong>{' '}
+                    turns every existing clear-weather fleet scan into calibrated monsoon training data
+                    with exact ground-truth labels ready for CenterPoint-Pillars training.
+                  </p>
+                </>,
+                <>
+                  <p>
+                    Các hệ thống lái tự động được kiểm chứng trên cao tốc khô ráo ở phương Tây nhanh
+                    chóng thất bại trên đường phố Đông Nam Á: mưa nhiệt đới làm tán xạ xung laser
+                    905 nm, mặt đường ướt gây mất tín hiệu do phản xạ gương, còn những chiếc xe máy
+                    đi sát nhau biến mất trong noise của point cloud. Trên các bản quét mưa thật ở
+                    Singapore, một detector huấn luyện trời quang chỉ còn{' '}
+                    <strong className="text-[#0A092F]">1.01 AP xe máy</strong>.
+                  </p>
+                  <p>
+                    Thu thập và annotation thủ công các frame LiDAR 3D trong mưa tốn khoảng{' '}
+                    <strong className="text-[#0A092F]">114 giây cho mỗi bounding box</strong> và không
+                    thể dàn dựng an toàn các tình huống suýt va chạm.{' '}
+                    <strong className="text-[#0A092F]">LiDARSynthV</strong> biến mọi bản quét trời quang
+                    sẵn có của đội xe thành dữ liệu training mưa gió mùa đã calibration, kèm label
+                    ground truth chính xác, sẵn sàng để huấn luyện CenterPoint-Pillars.
+                  </p>
+                </>,
+              )}
             </div>
           </div>
 
@@ -256,18 +307,27 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             {[
               {
                 tag: 'V · 01',
-                title: 'Vision',
-                desc: 'Preserve 3D LiDAR spatial geometry when cameras suffer glare, low light, and windshield rain distortion.',
+                title: t('Vision', 'Vision · Tầm nhìn'),
+                desc: t(
+                  'Preserve 3D LiDAR spatial geometry when cameras suffer glare, low light, and windshield rain distortion.',
+                  'Giữ nguyên hình học không gian của LiDAR 3D khi camera bị chói, thiếu sáng hoặc méo hình do mưa trên kính chắn gió.',
+                ),
               },
               {
                 tag: 'V · 02',
                 title: 'Vietnam',
-                desc: 'Engineered strictly for tropical monsoon rain (0–55 mm/h), wet roads, and high-density motorbikes & pedestrians—zero snow assumptions.',
+                desc: t(
+                  'Engineered strictly for tropical monsoon rain (0–55 mm/h), wet roads, and high-density motorbikes & pedestrians—zero snow assumptions.',
+                  'Thiết kế riêng cho mưa gió mùa nhiệt đới (0–55 mm/h), đường ướt, mật độ xe máy và người đi bộ cao—không hề giả định có tuyết.',
+                ),
               },
               {
                 tag: 'V · 03',
                 title: 'VinFast',
-                desc: 'Built as a reproducible data-generation and ROI decision engine tailored for domestic ADAS & urban autonomy fleets.',
+                desc: t(
+                  'Built as a reproducible data-generation and ROI decision engine tailored for domestic ADAS & urban autonomy fleets.',
+                  'Xây dựng như một engine sinh dữ liệu có thể tái lập và hỗ trợ ra quyết định ROI, may đo cho ADAS trong nước và đội xe tự hành đô thị.',
+                ),
               },
             ].map((item) => (
               <div
@@ -294,16 +354,29 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <div className="lg:col-span-6 space-y-8">
             <div>
               <div className="text-xs font-mono-tech uppercase tracking-[0.16em] text-[#00E0FF] mb-3">
-                02 / PHYSICS-DRIVEN ARCHITECTURE
+                {t('02 / PHYSICS-DRIVEN ARCHITECTURE', '02 / KIẾN TRÚC DỰA TRÊN VẬT LÝ')}
               </div>
               <h2 className="font-display font-medium text-3xl sm:text-5xl leading-[1.06] tracking-[-0.05em]">
-                Calibrated to real rainfall. Never random noise.
+                {t(
+                  'Calibrated to real rainfall. Never random noise.',
+                  'Calibration theo mưa thật. Không bao giờ là random noise.',
+                )}
               </h2>
               <p className="text-slate-300 mt-4 leading-relaxed">
-                Every synthetic scan passes through four deterministic physics stages calibrated
-                against real Southeast Asian rainy LiDAR sweeps—reducing Jensen-Shannon divergence
-                from <span className="font-mono-tech text-red-400">0.0442</span> (naive noise) down
-                to <span className="font-mono-tech text-[#00FF66]">0.0100</span>.
+                {t(
+                  <>
+                    Every synthetic scan passes through four deterministic physics stages calibrated
+                    against real Southeast Asian rainy LiDAR sweeps—reducing Jensen-Shannon divergence
+                    from <span className="font-mono-tech text-red-400">0.0442</span> (naive noise) down
+                    to <span className="font-mono-tech text-[#00FF66]">0.0100</span>.
+                  </>,
+                  <>
+                    Mỗi bản quét tổng hợp đi qua bốn bước vật lý tất định, được calibration với các
+                    sweep LiDAR mưa thật ở Đông Nam Á—giảm Jensen-Shannon divergence từ{' '}
+                    <span className="font-mono-tech text-red-400">0.0442</span> (noise ngây thơ) xuống
+                    còn <span className="font-mono-tech text-[#00FF66]">0.0100</span>.
+                  </>,
+                )}
               </p>
             </div>
 
@@ -311,23 +384,32 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               {[
                 {
                   icon: CloudRain,
-                  title: 'Beer-Lambert Attenuation',
+                  title: t('Beer-Lambert Attenuation', 'Attenuation Beer-Lambert'),
                   body: `Calibrated α_scale=${REAL_CALIBRATION_STATS.alphaScale}, backscatter=${REAL_CALIBRATION_STATS.backscatterScale}, js_range=${REAL_CALIBRATION_STATS.jsRange.toFixed(4)}.`,
                 },
                 {
                   icon: Layers,
                   title: 'Range Image Z-Buffer',
-                  body: 'Spherical LiDAR ray-casting removes background points physically occluded behind inserted motorbikes.',
+                  body: t(
+                    'Spherical LiDAR ray-casting removes background points physically occluded behind inserted motorbikes.',
+                    'Ray-casting LiDAR dạng cầu loại bỏ các điểm nền bị che khuất (occlusion) phía sau xe máy được chèn vào.',
+                  ),
                 },
                 {
                   icon: Cpu,
-                  title: 'Ground-Aligned VN Bank',
-                  body: `${REAL_CALIBRATION_STATS.vnBankTotal.toLocaleString()} real cropped LiDAR objects placed onto local road Z-planes with BEV collision checks.`,
+                  title: t('Ground-Aligned VN Bank', 'Object Bank VN bám mặt đường'),
+                  body: t(
+                    `${REAL_CALIBRATION_STATS.vnBankTotal.toLocaleString()} real cropped LiDAR objects placed onto local road Z-planes with BEV collision checks.`,
+                    `${REAL_CALIBRATION_STATS.vnBankTotal.toLocaleString()} đối tượng LiDAR thật được cắt ra và đặt lên mặt phẳng Z của đường cục bộ, có Collision Detection trên BEV.`,
+                  ),
                 },
                 {
                   icon: ShieldCheck,
-                  title: 'Zero-Cost Auto-Labels',
-                  body: 'Every inserted actor and preserved foreground object emits exact 7-DOF 3D bounding boxes automatically.',
+                  title: t('Zero-Cost Auto-Labels', 'Auto-Label miễn phí'),
+                  body: t(
+                    'Every inserted actor and preserved foreground object emits exact 7-DOF 3D bounding boxes automatically.',
+                    'Mọi đối tượng được chèn và mọi đối tượng tiền cảnh được giữ lại đều tự động sinh 3D bounding box 7-DOF chính xác.',
+                  ),
                 },
               ].map((card) => {
                 const Icon = card.icon;
@@ -357,7 +439,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </div>
                 <div className="flex items-center gap-2 text-[10px] font-mono-tech text-[#00FF66]">
                   <span className="w-1.5 h-1.5 rounded-full bg-[#00FF66]" />
-                  VERIFIED TELEMETRY · HOVER TO PAUSE
+                  {t('VERIFIED TELEMETRY · HOVER TO PAUSE', 'TELEMETRY ĐÃ XÁC THỰC · DI CHUỘT ĐỂ DỪNG')}
                 </div>
               </div>
 
@@ -384,16 +466,20 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
             <div className="max-w-2xl">
               <div className="text-xs font-mono-tech uppercase tracking-[0.16em] text-[#50BBCF] font-semibold mb-3">
-                03 / VERIFIED REAL-RAIN PROOF
+                {t('03 / VERIFIED REAL-RAIN PROOF', '03 / BẰNG CHỨNG TRÊN MƯA THẬT')}
               </div>
               <h2 className="font-display font-medium text-3xl sm:text-5xl leading-[1.06] tracking-[-0.05em] text-[#0A092F]">
-                Trained on synthetic monsoon. Proven on real Singapore rain.
+                {t(
+                  'Trained on synthetic monsoon. Proven on real Singapore rain.',
+                  'Training trên mưa gió mùa tổng hợp. Kiểm chứng trên mưa thật ở Singapore.',
+                )}
               </h2>
             </div>
             <p className="text-sm text-[#535353] max-w-md">
-              Evaluated with CenterPoint-Pillars across 38 held-out real rainy nuScenes sequences
-              (16 Singapore urban rain scenes, 150 frames), with zero real rain frames used during
-              training.
+              {t(
+                'Evaluated with CenterPoint-Pillars across 38 held-out real rainy nuScenes sequences (16 Singapore urban rain scenes, 150 frames), with zero real rain frames used during training.',
+                'Đánh giá bằng CenterPoint-Pillars trên 38 chuỗi nuScenes mưa thật được giữ riêng (16 scene mưa đô thị Singapore, 150 frame), không dùng bất kỳ frame mưa thật nào trong training.',
+              )}
             </p>
           </div>
 
@@ -401,27 +487,27 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
             {[
               {
-                label: 'SG True Rain mAP',
+                label: t('SG True Rain mAP', 'mAP mưa thật SG'),
                 value: `${e5Row.sgRainMap.toFixed(2)}`,
                 delta: '+12.48 vs E0 · +1.43 vs E1 · +0.85 vs E2',
                 accent: 'text-[#0A092F]',
               },
               {
-                label: 'SG Rain Motorbike AP',
+                label: t('SG Rain Motorbike AP', 'AP xe máy mưa SG'),
                 value: `${e5Row.sgMotoAp.toFixed(2)}`,
                 delta: '9.2× E0 (1.01) · 2.36× E1 (3.93)',
                 accent: 'text-emerald-600',
               },
               {
-                label: '0–15m Braking Zone Car',
+                label: t('0–15m Braking Zone Car', 'Ô tô vùng phanh 0–15m'),
                 value: `${e5Row.near0_15Car.toFixed(2)}%`,
                 delta: '0–15m Moto 11.84 (12.9× E0) · mAP 48.81',
                 accent: 'text-[#0A092F]',
               },
               {
-                label: '30–48m Long-Range Moto',
+                label: t('30–48m Long-Range Moto', 'Xe máy tầm xa 30–48m'),
                 value: `${e5Row.far30_48Moto.toFixed(2)}`,
-                delta: 'Only model > 0 (E0=0.00, E2=0.00)',
+                delta: t('Only model > 0 (E0=0.00, E2=0.00)', 'Model duy nhất > 0 (E0=0.00, E2=0.00)'),
                 accent: 'text-sky-600',
               },
             ].map((stat) => (
@@ -445,7 +531,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div className="lg:col-span-7 p-7 rounded-2xl border border-slate-200 bg-white space-y-5">
               <div className="flex items-center justify-between">
                 <h3 className="font-display font-medium text-xl tracking-[-0.03em] text-[#0A092F]">
-                  Ablation Study · Singapore True Rain (16 Scenes)
+                  {t(
+                    'Ablation Study · Singapore True Rain (16 Scenes)',
+                    'Ablation Study · Mưa thật Singapore (16 Scene)',
+                  )}
                 </h3>
                 <span className="text-xs font-mono-tech text-[#535353]">Clear Δ: -0.27 AP</span>
               </div>
@@ -459,7 +548,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                           row.highlight ? 'text-[#0A092F] font-semibold' : 'text-[#535353]'
                         }`}
                       >
-                        {row.name}
+                        {t(row.name, row.nameVi)}
                       </span>
                       <span className="font-mono-tech text-[#0A092F]">
                         mAP <strong>{row.sgRainMap.toFixed(2)}</strong> · Moto{' '}
@@ -487,15 +576,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <div className="space-y-3">
                 <div className="inline-flex items-center gap-2 text-xs font-mono-tech text-[#00FF66]">
                   <CheckCircle2 className="w-4 h-4" />
-                  LIVE VERIFIED FRAME · sg_true_rain_1
+                  {t('LIVE VERIFIED FRAME · sg_true_rain_1', 'FRAME ĐÃ XÁC THỰC · sg_true_rain_1')}
                 </div>
                 <h3 className="font-display font-medium text-2xl tracking-[-0.04em]">
-                  +32 Motorbikes &amp; Pedestrians recovered in a single rainy frame.
+                  {t(
+                    '+32 Motorbikes & Pedestrians recovered in a single rainy frame.',
+                    'Phát hiện lại thêm 32 xe máy & người đi bộ chỉ trong một frame mưa.',
+                  )}
                 </h3>
                 <p className="text-sm text-slate-300 leading-relaxed">
-                  Inspect this exact real Singapore rain point cloud side-by-side inside the
-                  Foxglove-style 3D Studio. Rotate both synchronized viewports, slide live rain
-                  intensity from 0 to 60 mm/h, or inject new motorbikes with instant JSON labels.
+                  {t(
+                    'Inspect this exact real Singapore rain point cloud side-by-side inside the Foxglove-style 3D Studio. Rotate both synchronized viewports, slide live rain intensity from 0 to 60 mm/h, or inject new motorbikes with instant JSON labels.',
+                    'Soi chính point cloud mưa thật Singapore này song song trong 3D Studio phong cách Foxglove. Xoay hai viewport đồng bộ, kéo cường độ mưa trực tiếp từ 0 đến 60 mm/h, hoặc chèn thêm xe máy với label JSON tức thì.',
+                  )}
                 </p>
               </div>
 
@@ -518,7 +611,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 onClick={() => onOpenStudio('split')}
                 className="wayve-pill w-full py-3.5 px-5 rounded-[1.5em] bg-white text-[#0A092F] font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer border border-white"
               >
-                Inspect Split-Screen E0 vs E5_v2
+                {t('Inspect Split-Screen E0 vs E5_v2', 'So sánh Split-Screen E0 vs E5_v2')}
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
@@ -531,14 +624,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <div className="max-w-5xl mx-auto text-center space-y-6">
           <div className="inline-flex items-center gap-2 text-xs font-mono-tech uppercase tracking-[0.18em] text-[#00E0FF]">
             <Sparkles className="w-3.5 h-3.5" />
-            INTERACTIVE PRODUCT MVP
+            {t('INTERACTIVE PRODUCT MVP', 'MVP SẢN PHẨM TƯƠNG TÁC')}
           </div>
           <h2 className="font-display font-medium text-4xl sm:text-6xl tracking-[-0.06em] leading-[1.04]">
-            Step inside the 3D point cloud.
+            {t('Step inside the 3D point cloud.', 'Bước vào bên trong point cloud 3D.')}
           </h2>
           <p className="text-slate-300 max-w-xl mx-auto text-base">
-            Explore all 8 real Singapore LiDAR frames, adjust Beer-Lambert rainfall live, compare
-            E0 vs E5_v2 detectors side-by-side, and calculate VinFast labeling ROI.
+            {t(
+              'Explore all 8 real Singapore LiDAR frames, adjust Beer-Lambert rainfall live, compare E0 vs E5_v2 detectors side-by-side, and calculate VinFast labeling ROI.',
+              'Khám phá cả 8 frame LiDAR thật ở Singapore, chỉnh lượng mưa Beer-Lambert trực tiếp, so sánh song song detector E0 và E5_v2, và tính ROI gán label cho VinFast.',
+            )}
           </p>
 
           <div className="flex flex-wrap items-center justify-center gap-4 pt-3">
@@ -546,23 +641,27 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               onClick={() => onOpenStudio('split')}
               className="wayve-pill px-7 py-3.5 rounded-[1.5em] bg-white text-[#0A092F] font-semibold text-sm flex items-center gap-2.5 cursor-pointer border border-white"
             >
-              Launch LiDARSynthV Studio
+              {t('Launch LiDARSynthV Studio', 'Mở LiDARSynthV Studio')}
               <ArrowRight className="w-4 h-4" />
             </button>
             <button
               onClick={() => onOpenStudio('roi')}
               className="px-7 py-3.5 rounded-[1.5em] bg-white/10 hover:bg-white/15 border border-white/25 text-white font-semibold text-sm transition-colors cursor-pointer"
             >
-              Open ROI &amp; Ablation Dashboard
+              {t('Open ROI & Ablation Dashboard', 'Mở Dashboard ROI & Ablation')}
             </button>
           </div>
 
           <div className="pt-14 mt-14 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-400 font-mono-tech">
             <div>
-              LiDARSynth<span className="text-[#00E0FF]">V</span> — For a Clearer Autonomous Vision.
+              LiDARSynth<span className="text-[#00E0FF]">V</span> —{' '}
+              {t('For a Clearer Autonomous Vision.', 'Vì một tầm nhìn tự hành rõ nét hơn.')}
             </div>
             <div>
-              BlueTeam · Verified on Google Colab Pro (CenterPoint-Pillars · nuScenes SE Asia)
+              {t(
+                'BlueTeam · Verified on Google Colab Pro (CenterPoint-Pillars · nuScenes SE Asia)',
+                'BlueTeam · Đã kiểm chứng trên Google Colab Pro (CenterPoint-Pillars · nuScenes Đông Nam Á)',
+              )}
             </div>
           </div>
         </div>

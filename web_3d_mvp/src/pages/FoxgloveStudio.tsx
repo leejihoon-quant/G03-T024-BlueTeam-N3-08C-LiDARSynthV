@@ -1,24 +1,28 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Columns2,
-  PenTool,
+  Box,
   FileJson,
   BarChart3,
   Film,
   Download,
-  Upload,
   Copy,
   Check,
+  Plus,
   RotateCcw,
   Play,
   Pause,
   SkipBack,
   SkipForward,
   Sliders,
+  Eye,
   CloudRain,
   ChevronLeft,
   ChevronRight,
+  PenSquare,
+  LogOut,
+  UserCircle2,
   MousePointer2,
   Bike,
   User,
@@ -28,19 +32,62 @@ import {
 } from 'lucide-react';
 import { LidarViewport, type CameraSyncState } from '../components/LidarViewport';
 import { RoiDashboard } from '../components/RoiDashboard';
-import { REAL_DEMO_SCENES } from '../data/realMetrics';
+import { AnnotationWorkspace } from '../components/AnnotationWorkspace';
+import { DatasetPanel } from '../components/DatasetPanel';
 import { synthesizePointCloud } from '../utils/clientPhysics';
-import type {
-  Box3D,
-  CameraPreset,
-  ColorMode,
-  DetectorView,
-  PhysicsControls,
-  SceneManifest,
-  StudioTool,
-} from '../types';
+import {
+  type BinLayout,
+  type ForwardAxis,
+  type UploadedFrame,
+  boxToSource,
+  buildZip,
+  downloadBlob,
+  parseCuboidJson,
+  readPointCloudFile,
+  toSourceBin,
+} from '../lib/pointCloudIO';
+import { REAL_DEMO_SCENES } from '../data/realMetrics';
+import { LangToggle, useI18n } from '../i18n';
+import { useAuth } from '../auth';
+import { bevOverlap, classColor, findFreePlacement, getGround, matchDetections } from '../lib/geometry';
+import { DEFAULT_AUTO_LABEL, autoLabelScene } from '../lib/autoLabel';
+import {
+  buildCloud,
+  DEFAULT_WEATHER,
+  WEATHER_PRESETS,
+  extinction,
+  halfPowerRange,
+  type CloudStats,
+  type WeatherSim,
+} from '../lib/weather';
+import type { Box3D, CameraPreset, ColorMode, DetectorView, SceneManifest, StudioTool } from '../types';
 
-export type StudioTab = 'synth' | 'split' | 'json' | 'roi';
+export type StudioTab = '3d' | 'split' | 'annotate' | 'json' | 'roi';
+
+/** Uploaded frames have no GT / detector outputs; wrap them in a minimal manifest. */
+function frameManifest(f: UploadedFrame): SceneManifest {
+  return {
+    scene_id: f.name,
+    binary_file: f.fileName,
+    num_points: f.numPoints,
+    weather: { rain_rate_mm_h: 0, wet_road_level: 0, enable_spray: false, sensor_max_range: 75, seed: 42 },
+    gt_boxes: [],
+    pred_e0: [],
+    pred_e5: [],
+    metadata: { title: f.name, note: f.format },
+  };
+}
+
+const nextObjId = (boxes: Box3D[]) => {
+  let max = 0;
+  boxes.forEach((b) => {
+    const m = /^obj_(\d+)$/.exec(b.id);
+    if (m) max = Math.max(max, Number(m[1]));
+  });
+  return `obj_${max + 1}`;
+};
+
+const tick = () => new Promise((res) => setTimeout(res, 0));
 
 interface FoxgloveStudioProps {
   initialTab?: StudioTab;
@@ -48,69 +95,73 @@ interface FoxgloveStudioProps {
   onOpenVideo: () => void;
 }
 
-export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
-  initialTab = 'synth',
-  onBackLanding,
-  onOpenVideo,
-}) => {
+export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ initialTab = 'split', onBackLanding, onOpenVideo }) => {
+  const { t } = useI18n();
+  const { user, logout } = useAuth();
+  const [loggingOut, setLoggingOut] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<StudioTab>(initialTab);
-  // Start on Clear Singapore scan (calib_sg_0, idx 5) when entering Synth & Draw, or SG Rain #1 (idx 0) in Split mode
-  const [sceneIdx, setSceneIdx] = useState<number>(initialTab === 'synth' ? 5 : 0);
+  const [sceneIdx, setSceneIdx] = useState<number>(0);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
 
   const [manifest, setManifest] = useState<SceneManifest | null>(null);
   const [pointsBuffer, setPointsBuffer] = useState<Float32Array | null>(null);
-  const [customFileName, setCustomFileName] = useState<string | null>(null);
-  const [synthPointCount, setSynthPointCount] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [colorMode, setColorMode] = useState<ColorMode>('cinema');
-  const [detectorView, setDetectorView] = useState<DetectorView>('gt');
+  const [detectorView, setDetectorView] = useState<DetectorView>('compare');
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('ego3d');
   const [pointSize, setPointSize] = useState<number>(0.16);
-
-  const [physics, setPhysics] = useState<PhysicsControls>({
-    rainMmH: initialTab === 'synth' ? 20 : 35,
-    wetRoadLevel: 0.6,
-    enableSpray: true,
-    enableOcclusion: true,
-  });
-
-  // Interactive Synth & Draw state
-  const [activeTool, setActiveTool] = useState<StudioTool>('orbit');
+  const [weather, setWeather] = useState<WeatherSim>({ ...DEFAULT_WEATHER, spray: true, animateRain: true });
+  const [cloudStats, setCloudStats] = useState<CloudStats | null>(null);
   const [extraBoxes, setExtraBoxes] = useState<Box3D[]>([]);
+  const [injectNotice, setInjectNotice] = useState<string>('');
+
+  // Interactive Synth & Draw placement tool (3D Viewport tab only)
+  const [activeTool, setActiveTool] = useState<StudioTool>('orbit');
   const [selectedBoxId, setSelectedBoxId] = useState<string | null>(null);
   const [autoPlayScenes, setAutoPlayScenes] = useState<boolean>(false);
   const [copiedJson, setCopiedJson] = useState<boolean>(false);
+  const [annoStore, setAnnoStore] = useState<Record<string, Box3D[]>>({});
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  // User-uploaded dataset
+  const [uploaded, setUploaded] = useState<UploadedFrame[]>([]);
+  const [activeUpload, setActiveUpload] = useState<string | null>(null);
+  const [uploadForward, setUploadForward] = useState<ForwardAxis>('y');
+  const [binLayout, setBinLayout] = useState<BinLayout>('auto');
+  const [datasetBusy, setDatasetBusy] = useState<string>('');
+  const [datasetMsg, setDatasetMsg] = useState<string>('');
+  const [dragOver, setDragOver] = useState<boolean>(false);
+  const [autoThreshold, setAutoThreshold] = useState<number>(
+    () => {
+      const v = Number(localStorage.getItem('lidarsynthv.autoLabelThr') ?? NaN);
+      return Number.isFinite(v) ? Math.min(0.5, Math.max(0, v)) : DEFAULT_AUTO_LABEL.scoreThreshold;
+    },
+  );
+  const updateAutoThreshold = useCallback((v: number) => {
+    setAutoThreshold(v);
+    localStorage.setItem('lidarsynthv.autoLabelThr', String(v));
+  }, []);
+  const activeFrame = activeUpload ? (uploaded.find((f) => f.id === activeUpload) ?? null) : null;
 
-  // Synchronized split-screen camera states
   const [leftSyncCam, setLeftSyncCam] = useState<CameraSyncState | null>(null);
   const [rightSyncCam, setRightSyncCam] = useState<CameraSyncState | null>(null);
 
   const currentSceneMeta = REAL_DEMO_SCENES[sceneIdx];
-
-  // ESC returns to Orbit tool immediately
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setActiveTool('orbit');
-      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedBoxId) {
-        const tag = (e.target as HTMLElement)?.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-        setExtraBoxes((prev) => prev.filter((b) => b.id !== selectedBoxId));
-        setSelectedBoxId(null);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedBoxId]);
+  const setW = (patch: Partial<WeatherSim>) => setWeather((w) => ({ ...w, ...patch }));
 
   // Load selected real binary + JSON manifest from /real_demo_assets/
   useEffect(() => {
-    if (customFileName) return;
+    if (activeFrame) {
+      setManifest(frameManifest(activeFrame));
+      setPointsBuffer(activeFrame.buffer);
+      setExtraBoxes([]);
+      setSelectedBoxId(null);
+      setInjectNotice('');
+      setLoadError(null);
+      setLoading(false);
+      return;
+    }
     let cancelled = false;
     async function fetchScene() {
       setLoading(true);
@@ -126,13 +177,10 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
         if (!cancelled) {
           setManifest(meta);
           setPointsBuffer(new Float32Array(buf));
-          setPhysics((prev) => ({
-            ...prev,
-            rainMmH: currentSceneMeta.rainMmH,
-            wetRoadLevel: currentSceneMeta.rainMmH > 0 ? Math.min(0.9, currentSceneMeta.rainMmH / 45) : 0.2,
-          }));
+          setWeather((w) => ({ ...w, rainMmH: currentSceneMeta.rainMmH }));
           setExtraBoxes([]);
           setSelectedBoxId(null);
+          setInjectNotice('');
           setLoading(false);
         }
       } catch (err) {
@@ -146,176 +194,341 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [currentSceneMeta, customFileName]);
+  }, [currentSceneMeta, activeFrame]);
 
-  // Optional auto-cycle playback across scenes
   useEffect(() => {
     if (!autoPlayScenes) return;
-    const id = window.setInterval(() => {
-      setCustomFileName(null);
-      setSceneIdx((prev) => (prev + 1) % REAL_DEMO_SCENES.length);
-    }, 4500);
+    const id = window.setInterval(() => setSceneIdx((prev) => (prev + 1) % REAL_DEMO_SCENES.length), 4500);
     return () => window.clearInterval(id);
   }, [autoPlayScenes]);
 
-  // Click-to-place VN actor directly on the 3D road
-  const handlePlaceObject = useCallback(
-    (cls: 'motorbike' | 'pedestrian' | 'car', x: number, y: number) => {
-      const dims =
-        cls === 'motorbike'
-          ? { dx: 2.0, dy: 0.85, dz: 1.52 }
-          : cls === 'pedestrian'
-            ? { dx: 0.7, dy: 0.7, dz: 1.72 }
-            : { dx: 4.5, dy: 1.95, dz: 1.6 };
-      const id = `synth_${cls}_${Date.now().toString(36).slice(-4)}`;
-      const newBox: Box3D = {
-        id,
-        class: cls,
-        cx: x,
-        cy: y,
-        cz: Number((-1.75 + dims.dz * 0.5).toFixed(2)),
-        dx: dims.dx,
-        dy: dims.dy,
-        dz: dims.dz,
-        yaw: 0,
-        source: 'live_inserted',
-        score: 1.0,
-      };
-      setExtraBoxes((prev) => [...prev, newBox]);
-      setSelectedBoxId(id);
-    },
-    [],
-  );
+  // Synth & Draw: ESC returns to Orbit immediately, Delete/Backspace removes the selected object
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setActiveTool('orbit');
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedBoxId) {
+        const tag = (e.target as HTMLElement)?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+        setExtraBoxes((prev) => prev.filter((b) => b.id !== selectedBoxId));
+        setSelectedBoxId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedBoxId]);
 
-  // Drag-to-draw custom 3D bounding box directly on the 3D road
-  const handleDrawBoxComplete = useCallback(
-    (rect: { cx: number; cy: number; dx: number; dy: number }) => {
-      const cls: 'motorbike' | 'pedestrian' | 'car' =
-        rect.dx * rect.dy < 1.0 ? 'pedestrian' : rect.dx * rect.dy < 3.2 ? 'motorbike' : 'car';
-      const dz = cls === 'pedestrian' ? 1.72 : cls === 'motorbike' ? 1.52 : 1.65;
-      const id = `drawn_${cls}_${Date.now().toString(36).slice(-4)}`;
-      const newBox: Box3D = {
-        id,
-        class: cls,
-        cx: rect.cx,
-        cy: rect.cy,
-        cz: Number((-1.75 + dz * 0.5).toFixed(2)),
-        dx: rect.dx,
-        dy: rect.dy,
-        dz,
-        yaw: 0,
-        source: 'live_inserted',
-        score: 1.0,
-      };
-      setExtraBoxes((prev) => [...prev, newBox]);
-      setSelectedBoxId(id);
-    },
-    [],
-  );
+  // Leaving the 3D Viewport tab always drops back to Orbit so a stray tool isn't left armed
+  useEffect(() => {
+    if (activeTab !== '3d') setActiveTool('orbit');
+  }, [activeTab]);
 
-  const updateSelectedBox = (patch: Partial<Box3D>) => {
-    if (!selectedBoxId) return;
-    setExtraBoxes((prev) => prev.map((b) => (b.id === selectedBoxId ? { ...b, ...patch } : b)));
+  // Insert a VN road actor: collision-free, ground-aligned, ray-cast returns + occlusion
+  const injectVnActor = (cls: 'motorbike' | 'pedestrian' | 'car') => {
+    if (!pointsBuffer || !manifest) return;
+    const ground = getGround(pointsBuffer);
+    const existing = [...manifest.gt_boxes, ...extraBoxes];
+    const id = `live_${cls}_${extraBoxes.length + 1}`;
+    const placed = findFreePlacement(pointsBuffer, ground, cls, existing, extraBoxes.length + 1, id);
+    if (!placed) {
+      setInjectNotice(t('No free, ground-supported spot found near the road', 'Không tìm được chỗ trống có mặt đường đỡ'));
+      return;
+    }
+    setExtraBoxes((prev) => [...prev, placed]);
+    setInjectNotice(
+      t(
+        `Placed at (${placed.cx.toFixed(1)}, ${placed.cy.toFixed(1)}) m · ground z ${(placed.cz - placed.dz / 2).toFixed(2)} m`,
+        `Đã đặt tại (${placed.cx.toFixed(1)}, ${placed.cy.toFixed(1)}) m · mặt đất z ${(placed.cz - placed.dz / 2).toFixed(2)} m`,
+      ),
+    );
   };
 
-  const deleteBox = (id: string) => {
+  // Click-to-place VN actor directly on the 3D road (Synth & Draw tool)
+  const handlePlaceObject = useCallback((cls: 'motorbike' | 'pedestrian' | 'car', x: number, y: number) => {
+    const dims =
+      cls === 'motorbike'
+        ? { dx: 2.0, dy: 0.85, dz: 1.52 }
+        : cls === 'pedestrian'
+          ? { dx: 0.7, dy: 0.7, dz: 1.72 }
+          : { dx: 4.5, dy: 1.95, dz: 1.6 };
+    const id = `synth_${cls}_${Date.now().toString(36).slice(-4)}`;
+    const newBox: Box3D = {
+      id,
+      class: cls,
+      cx: x,
+      cy: y,
+      cz: Number((-1.75 + dims.dz * 0.5).toFixed(2)),
+      dx: dims.dx,
+      dy: dims.dy,
+      dz: dims.dz,
+      yaw: 0,
+      source: 'live_inserted',
+      score: 1.0,
+    };
+    setExtraBoxes((prev) => [...prev, newBox]);
+    setSelectedBoxId(id);
+  }, []);
+
+  // Drag-to-draw a custom 3D bounding box directly on the 3D road (Synth & Draw tool)
+  const handleDrawBoxComplete = useCallback((rect: { cx: number; cy: number; dx: number; dy: number }) => {
+    const cls: 'motorbike' | 'pedestrian' | 'car' =
+      rect.dx * rect.dy < 1.0 ? 'pedestrian' : rect.dx * rect.dy < 3.2 ? 'motorbike' : 'car';
+    const dz = cls === 'pedestrian' ? 1.72 : cls === 'motorbike' ? 1.52 : 1.65;
+    const id = `drawn_${cls}_${Date.now().toString(36).slice(-4)}`;
+    const newBox: Box3D = {
+      id,
+      class: cls,
+      cx: rect.cx,
+      cy: rect.cy,
+      cz: Number((-1.75 + dz * 0.5).toFixed(2)),
+      dx: rect.dx,
+      dy: rect.dy,
+      dz,
+      yaw: 0,
+      source: 'live_inserted',
+      score: 1.0,
+    };
+    setExtraBoxes((prev) => [...prev, newBox]);
+    setSelectedBoxId(id);
+  }, []);
+
+  const deleteExtraBox = (id: string) => {
     setExtraBoxes((prev) => prev.filter((b) => b.id !== id));
     if (selectedBoxId === id) setSelectedBoxId(null);
   };
 
-  // Upload custom LiDAR .bin (supports standard 4-float KITTI/nuScenes or 5-float LSV stride)
-  const handleUploadBin = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const rawBuf = await file.arrayBuffer();
-      const raw = new Float32Array(rawBuf);
-      let normalized: Float32Array;
-      if (raw.length % 5 === 0) {
-        normalized = raw;
-      } else {
-        const count = Math.floor(raw.length / 4);
-        normalized = new Float32Array(count * 5);
-        for (let i = 0; i < count; i++) {
-          normalized[i * 5] = raw[i * 4];
-          normalized[i * 5 + 1] = raw[i * 4 + 1];
-          normalized[i * 5 + 2] = raw[i * 4 + 2];
-          normalized[i * 5 + 3] = Math.min(1, Math.max(0, raw[i * 4 + 3] > 1 ? raw[i * 4 + 3] / 255 : raw[i * 4 + 3]));
-          normalized[i * 5 + 4] = raw[i * 4 + 2] < -1.45 ? 1 : 0;
-        }
-      }
-      setCustomFileName(file.name);
-      setPointsBuffer(normalized);
-      setManifest({
-        scene_id: file.name.replace(/\.bin$/i, ''),
-        binary_file: file.name,
-        num_points: Math.floor(normalized.length / 5),
-        weather: {
-          rain_rate_mm_h: physics.rainMmH,
-          wet_road_level: physics.wetRoadLevel,
-          enable_spray: physics.enableSpray,
-          sensor_max_range: 60,
-          seed: 42,
-        },
-        gt_boxes: [],
-        pred_e0: [],
-        pred_e5: [],
-        metadata: { title: file.name, location: 'Custom Uploaded LiDAR Scan' },
-      });
-      setExtraBoxes([]);
-      setSelectedBoxId(null);
-      setLoading(false);
-      setLoadError(null);
-    } catch {
-      setLoadError('Could not parse .bin file (expected float32 x,y,z,i[,label])');
-    } finally {
-      e.target.value = '';
-    }
-  };
-
-  // Export synthesized .bin point cloud (exact 5-float stride matching physics_engine.py)
+  // Export the synthesized .bin point cloud (shares the Weather Simulation panel's settings)
   const handleExportBin = () => {
     if (!pointsBuffer) return;
-    const synth = synthesizePointCloud(pointsBuffer, extraBoxes, physics);
+    const synth = synthesizePointCloud(pointsBuffer, extraBoxes, {
+      rainMmH: weather.rainMmH,
+      wetRoadLevel: weather.wetRoad,
+      enableSpray: weather.spray,
+      enableOcclusion: true,
+    });
     const blob = new Blob([synth.buffer as ArrayBuffer], { type: 'application/octet-stream' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     const baseName = manifest?.scene_id ?? 'custom_scene';
     a.href = url;
-    a.download = `${baseName}_rain${physics.rainMmH}mmh_lidarsynthv.bin`;
+    a.download = `${baseName}_rain${weather.rainMmH}mmh_lidarsynthv.bin`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
-  // Export live 7-DOF auto-annotation JSON manifest
+  const sceneKey = activeFrame?.id ?? currentSceneMeta.id;
+  const sceneTitle = activeFrame ? activeFrame.name : t(currentSceneMeta.title, currentSceneMeta.titleVi);
+  const sceneAnnotations = annoStore[sceneKey] ?? [];
+  const setSceneAnnotations = useCallback(
+    (boxes: Box3D[]) => setAnnoStore((s) => ({ ...s, [sceneKey]: boxes })),
+    [sceneKey],
+  );
+
+  // ── Dataset upload / auto-label / export ──
+  const handleFiles = useCallback(
+    async (files: File[]) => {
+      const clouds = files.filter((f) => !f.name.toLowerCase().endsWith('.json'));
+      const labels = files.filter((f) => f.name.toLowerCase().endsWith('.json'));
+      const added: UploadedFrame[] = [];
+      const errors: string[] = [];
+      for (let i = 0; i < clouds.length; i++) {
+        setDatasetBusy(t(`Reading ${i + 1}/${clouds.length}: ${clouds[i].name}`, `Đang đọc ${i + 1}/${clouds.length}: ${clouds[i].name}`));
+        await tick();
+        try {
+          added.push(await readPointCloudFile(clouds[i], { forward: uploadForward, binLayout }));
+        } catch (err) {
+          errors.push(err instanceof Error ? err.message : String(err));
+        }
+      }
+      // Pair label files by name: <frame>.json or <frame>_cuboids.json
+      const pool = [...uploaded, ...added];
+      const store: Record<string, Box3D[]> = {};
+      let paired = 0;
+      for (const lf of labels) {
+        const base = lf.name.replace(/\.json$/i, '').replace(/_cuboids$/i, '');
+        const frame = pool.find((f) => f.name === base);
+        if (!frame) continue;
+        try {
+          store[frame.id] = parseCuboidJson(await lf.text(), frame.forward);
+          paired++;
+        } catch (err) {
+          errors.push(`${lf.name}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+      setUploaded((u) => [...u, ...added]);
+      if (paired) setAnnoStore((s) => ({ ...s, ...store }));
+      if (added.length) {
+        setActiveUpload(added[0].id);
+        setActiveTab('annotate');
+      }
+      setDatasetBusy('');
+      setDatasetMsg(
+        t(
+          `Loaded ${added.length} frame(s)${paired ? `, ${paired} label file(s)` : ''}${errors.length ? ` · ${errors.length} error(s): ${errors[0]}` : ''}`,
+          `Đã nạp ${added.length} frame${paired ? `, ${paired} file label` : ''}${errors.length ? ` · ${errors.length} lỗi: ${errors[0]}` : ''}`,
+        ),
+      );
+    },
+    [binLayout, t, uploadForward, uploaded],
+  );
+
+  const importLabelsForActive = useCallback(
+    async (files: File[]) => {
+      if (!activeFrame || !files[0]) return;
+      try {
+        const boxes = parseCuboidJson(await files[0].text(), activeFrame.forward);
+        setAnnoStore((s) => ({ ...s, [activeFrame.id]: boxes }));
+        setDatasetMsg(t(`Imported ${boxes.length} cuboids`, `Đã nhập ${boxes.length} cuboid`));
+      } catch (err) {
+        setDatasetMsg(`${t('Error', 'Lỗi')}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    },
+    [activeFrame, t],
+  );
+
+  const autoLabelAll = useCallback(async () => {
+    let total = 0;
+    const next: Record<string, Box3D[]> = {};
+    for (let i = 0; i < uploaded.length; i++) {
+      const f = uploaded[i];
+      setDatasetBusy(t(`Auto-labelling ${i + 1}/${uploaded.length}: ${f.name}`, `Đang auto-label ${i + 1}/${uploaded.length}: ${f.name}`));
+      await tick();
+      // replace the untouched proposals of a previous run; keep manual / edited boxes
+      let list = (annoStore[f.id] ?? []).filter((b) => b.source !== 'auto_label');
+      for (const p of autoLabelScene(f.buffer, { scoreThreshold: autoThreshold })) {
+        if (list.some((b) => bevOverlap(b, p, 0))) continue;
+        list = [...list, { ...p, id: nextObjId(list) }];
+        total++;
+      }
+      next[f.id] = list;
+    }
+    setAnnoStore((s) => ({ ...s, ...next }));
+    setDatasetBusy('');
+    setDatasetMsg(
+      t(
+        `Auto-label (score ≥ ${autoThreshold.toFixed(2)}): +${total} proposals across ${uploaded.length} frames — review them in 3D Labeling`,
+        `Auto-label (score ≥ ${autoThreshold.toFixed(2)}): +${total} đề xuất trên ${uploaded.length} frame — hãy duyệt lại trong Label 3D`,
+      ),
+    );
+  }, [annoStore, autoThreshold, t, uploaded]);
+
+  const exportDataset = useCallback(async () => {
+    const files: { path: string; data: Uint8Array | string }[] = [];
+    const frames: unknown[] = [];
+    for (let i = 0; i < uploaded.length; i++) {
+      const f = uploaded[i];
+      setDatasetBusy(t(`Simulating rain ${i + 1}/${uploaded.length}: ${f.name}`, `Đang mô phỏng mưa ${i + 1}/${uploaded.length}: ${f.name}`));
+      await tick();
+      const boxes = annoStore[f.id] ?? [];
+      const sim = buildCloud({ buf: f.buffer, colorMode: 'cinema', weather, inserted: [], sprayBoxes: boxes, emitRaw: true });
+      files.push({ path: `velodyne_rain/${f.name}.bin`, data: toSourceBin(sim.raw!, f.forward) });
+      const objects = boxes.map((b) => {
+        const s = boxToSource(b, f.forward);
+        return {
+          id: s.id,
+          label: s.class,
+          position: { x: s.cx, y: s.cy, z: s.cz },
+          dimensions: { length: s.dx, width: s.dy, height: s.dz },
+          yaw: s.yaw,
+          source: s.source ?? 'manual',
+          score: s.score ?? null,
+        };
+      });
+      files.push({
+        path: `labels/${f.name}.json`,
+        data: JSON.stringify(
+          { format: 'LiDARSynthV-cuboid-v1', frame: f.name, forward_axis: f.forward, weather, objects },
+          null,
+          2,
+        ),
+      });
+      frames.push({
+        frame: f.name,
+        source_file: f.fileName,
+        source_format: f.format,
+        points_in: f.numPoints,
+        points_out: sim.raw!.length / 5,
+        dropped_by_rain_fog: sim.stats.droppedWeather,
+        dropped_wet_road: sim.stats.droppedWetRoad,
+        ego_points_removed: sim.stats.egoRemoved,
+        backscatter_added: sim.stats.backscatter,
+        spray_added: sim.stats.spray,
+        cuboids: boxes.length,
+      });
+    }
+    files.unshift({
+      path: 'manifest.json',
+      data: JSON.stringify(
+        {
+          generator: 'LiDARSynthV Studio',
+          created: new Date().toISOString(),
+          weather,
+          point_format: 'float32 × 5: x, y, z, intensity (0..1), label (0 scene · 2 inserted · 3 rain backscatter · 4 tire spray)',
+          coordinate_system: 'Each frame keeps the axes of its source file (see labels/*.json forward_axis); metres; yaw in radians CCW from +x',
+          frames,
+        },
+        null,
+        2,
+      ),
+    });
+    setDatasetBusy(t('Packing .zip…', 'Đang đóng gói .zip…'));
+    await tick();
+    downloadBlob(buildZip(files), `lidarsynthv_rain_${weather.rainMmH}mmh_${uploaded.length}frames.zip`);
+    setDatasetBusy('');
+    setDatasetMsg(
+      t(
+        `Exported ${uploaded.length} rainy frames (${weather.rainMmH} mm/h) + labels`,
+        `Đã xuất ${uploaded.length} frame mưa (${weather.rainMmH} mm/h) + label`,
+      ),
+    );
+  }, [annoStore, t, uploaded, weather]);
+
+  const removeFrame = useCallback(
+    (id: string) => {
+      setUploaded((u) => u.filter((f) => f.id !== id));
+      setAnnoStore((s) => {
+        const n = { ...s };
+        delete n[id];
+        return n;
+      });
+      if (activeUpload === id) setActiveUpload(null);
+    },
+    [activeUpload],
+  );
+
+  const stepScene = (dir: 1 | -1) => {
+    if (activeFrame && uploaded.length) {
+      const i = uploaded.findIndex((f) => f.id === activeFrame.id);
+      setActiveUpload(uploaded[(i + dir + uploaded.length) % uploaded.length].id);
+      return;
+    }
+    setSceneIdx((prev) => (prev + dir + REAL_DEMO_SCENES.length) % REAL_DEMO_SCENES.length);
+  };
+
   const exportPayload = useMemo(() => {
     if (!manifest) return '';
     return JSON.stringify(
       {
         engine: 'LiDARSynthV_Studio_v2.1',
         scene_id: manifest.scene_id,
-        physics_params: {
-          rain_rate_mm_h: physics.rainMmH,
-          wet_road_level: Number(physics.wetRoadLevel.toFixed(2)),
-          enable_spray: physics.enableSpray,
-          enable_z_buffer_occlusion: physics.enableOcclusion,
-        },
+        weather,
         num_points_raw: manifest.num_points,
-        num_points_synthesized: synthPointCount || manifest.num_points,
         counts: {
           gt_boxes: manifest.gt_boxes.length + extraBoxes.length,
           pred_e0: manifest.pred_e0.length,
           pred_e5_v2: manifest.pred_e5.length + extraBoxes.length,
-          authored_vn_actors: extraBoxes.length,
+          live_injected_vn_actors: extraBoxes.length,
+          manual_cuboids: sceneAnnotations.length,
         },
-        authored_boxes_7dof: extraBoxes,
+        live_injected_boxes: extraBoxes,
+        manual_cuboids: sceneAnnotations,
         pred_e5_v2_boxes: manifest.pred_e5.slice(0, 20),
         gt_boxes_preview: manifest.gt_boxes.slice(0, 20),
       },
       null,
       2,
     );
-  }, [manifest, physics, extraBoxes, synthPointCount]);
+  }, [manifest, weather, extraBoxes, sceneAnnotations]);
 
   const handleDownloadJson = () => {
     if (!exportPayload || !manifest) return;
@@ -323,7 +536,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${manifest.scene_id}_rain${physics.rainMmH}mmh_autolabels.json`;
+    a.download = `${manifest.scene_id}_lidarsynthv_autolabels.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -335,62 +548,79 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
       setCopiedJson(true);
       setTimeout(() => setCopiedJson(false), 1800);
     } catch {
-      // ignore clipboard errors
+      // ignore clipboard errors in headless browsers
     }
   };
 
-  const handleLeftCameraMove = useCallback((cam: CameraSyncState) => {
-    setRightSyncCam(cam);
-  }, []);
+  const handleLeftCameraMove = useCallback((cam: CameraSyncState) => setRightSyncCam(cam), []);
+  const handleRightCameraMove = useCallback((cam: CameraSyncState) => setLeftSyncCam(cam), []);
 
-  const handleRightCameraMove = useCallback((cam: CameraSyncState) => {
-    setLeftSyncCam(cam);
-  }, []);
-
-  const selectedBox = useMemo(
-    () => extraBoxes.find((b) => b.id === selectedBoxId) ?? null,
-    [extraBoxes, selectedBoxId],
-  );
-
-  const gtCount = (manifest?.gt_boxes.length ?? 0) + extraBoxes.length;
-  const e0Count = manifest?.pred_e0.length ?? 0;
-  const e5Count = (manifest?.pred_e5.length ?? 0) + extraBoxes.length;
-  const deltaBoxes = e5Count - e0Count;
-
-  const classCounts = useMemo(() => {
-    const boxes = [...(manifest?.pred_e5 ?? []), ...extraBoxes];
-    return {
-      car: boxes.filter((b) => b.class === 'car').length,
-      motorbike: boxes.filter((b) => b.class === 'motorbike').length,
-      pedestrian: boxes.filter((b) => b.class === 'pedestrian').length,
-    };
+  // Proper detection metrics (nuScenes 2 m centre-distance matching)
+  const metrics = useMemo(() => {
+    const gt = manifest?.gt_boxes ?? [];
+    const allGt = [...gt, ...extraBoxes];
+    const m0 = matchDetections(manifest?.pred_e0 ?? [], gt);
+    const m5 = matchDetections([...(manifest?.pred_e5 ?? []), ...extraBoxes], allGt);
+    const byClass: Record<string, number> = { car: 0, motorbike: 0, pedestrian: 0 };
+    m5.tp.forEach(({ pred }) => {
+      byClass[pred.class] = (byClass[pred.class] ?? 0) + 1;
+    });
+    return { gt: gt.length, allGt: allGt.length, m0, m5, byClass };
   }, [manifest, extraBoxes]);
 
-  const toolButtons: Array<{
-    id: StudioTool;
-    label: string;
-    icon: React.FC<{ className?: string }>;
-    accent?: string;
-  }> = [
-    { id: 'orbit', label: 'Orbit', icon: MousePointer2 },
-    { id: 'place_motorbike', label: '+ Motorbike', icon: Bike, accent: 'text-[#00FF66]' },
-    { id: 'place_pedestrian', label: '+ Pedestrian', icon: User, accent: 'text-amber-300' },
-    { id: 'place_car', label: '+ Car', icon: Car, accent: 'text-[#00E0FF]' },
-    { id: 'draw_box', label: 'Draw 3D Box', icon: SquareDashedMousePointer, accent: 'text-[#00E0FF]' },
+  const is3dTab = activeTab === '3d' || activeTab === 'split' || activeTab === 'annotate';
+  const alpha = extinction(weather);
+  const effRange = halfPowerRange(weather);
+
+  const tabs = [
+    { id: 'split' as const, label: t('Split E0 vs E5', 'So sánh E0 vs E5'), icon: Columns2 },
+    { id: '3d' as const, label: '3D Viewport', icon: Box },
+    { id: 'annotate' as const, label: t('3D Labeling', 'Label 3D'), icon: PenSquare },
+    { id: 'json' as const, label: 'Auto-Labels JSON', icon: FileJson },
+    { id: 'roi' as const, label: 'Benchmark & ROI', icon: BarChart3 },
   ];
+
+  const slider = (
+    label: string,
+    value: number,
+    display: string,
+    min: number,
+    max: number,
+    step: number,
+    onChange: (v: number) => void,
+  ) => (
+    <div className="space-y-0.5">
+      <div className="flex justify-between text-[11px] font-mono-tech text-[#a2a9b0]">
+        <span>{label}</span>
+        <span className="text-white">{display}</span>
+      </div>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        className="w-full accent-[#00E0FF]"
+      />
+    </div>
+  );
+
+  const toggle = (label: string, value: boolean, onChange: (v: boolean) => void) => (
+    <button
+      onClick={() => onChange(!value)}
+      className={`py-1 px-2 rounded-sm text-[11px] font-mono-tech border cursor-pointer ${
+        value ? 'bg-[#00E0FF]/15 border-[#00E0FF] text-[#00E0FF]' : 'bg-[#121619] border-[#343a3f] text-[#a2a9b0] hover:text-white'
+      }`}
+    >
+      {value ? '● ' : '○ '}
+      {label}
+    </button>
+  );
 
   return (
     <div className="h-screen w-screen flex flex-col bg-[#121619] text-slate-100 overflow-hidden select-none">
-      {/* Hidden file input for custom LiDAR .bin upload */}
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept=".bin"
-        onChange={handleUploadBin}
-        className="hidden"
-      />
-
-      {/* FOXGLOVE TOP CHROME BAR (#121619 + 1px #343a3f border) */}
+      {/* TOP CHROME BAR */}
       <header className="h-11 shrink-0 bg-[#121619] border-b border-[#343a3f] px-3 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
           <button
@@ -398,82 +628,79 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
             className="flex items-center gap-1.5 px-2.5 py-1 rounded-sm text-xs text-[#a2a9b0] hover:text-white hover:bg-[#21272a] border border-transparent hover:border-[#343a3f] transition-colors cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            Home
+            {t('Home', 'Trang chủ')}
           </button>
           <span className="h-4 w-px bg-[#343a3f]" />
           <div className="flex items-center gap-1.5 font-display font-semibold text-sm tracking-[-0.03em] truncate">
-            <span>
-              LiDARSynth<span className="text-[#00E0FF]">V</span>
-            </span>
+            <img src="/brand/logo-wordmark.png" alt="LiDARSynthV" className="h-6 w-auto shrink-0 select-none" draggable={false} />
             <span className="text-[11px] font-mono-tech font-normal text-[#a2a9b0] px-1.5 py-0.5 rounded-sm bg-[#21272a] border border-[#343a3f]">
               STUDIO
             </span>
           </div>
         </div>
 
-        {/* Center Flat Tabs */}
         <nav className="flex items-center gap-1 bg-black/40 p-0.5 rounded-sm border border-[#343a3f]">
-          {[
-            { id: 'synth' as const, label: 'Synth & Draw', icon: PenTool },
-            { id: 'split' as const, label: 'Split E0 vs E5', icon: Columns2 },
-            { id: 'json' as const, label: 'Auto-Labels JSON', icon: FileJson },
-            { id: 'roi' as const, label: 'Benchmark & ROI', icon: BarChart3 },
-          ].map((tab) => {
+          {tabs.map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
             return (
               <button
                 key={tab.id}
-                onClick={() => {
-                  setActiveTab(tab.id);
-                  if (tab.id === 'split' && sceneIdx >= 5 && !customFileName) {
-                    setSceneIdx(0);
-                  }
-                }}
+                onClick={() => setActiveTab(tab.id)}
+                title={tab.label}
                 className={`px-2.5 py-1 rounded-sm text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-[#21272a] text-white border border-[#343a3f]'
-                    : 'text-[#a2a9b0] hover:text-white border border-transparent'
+                  active ? 'bg-[#21272a] text-white border border-[#343a3f]' : 'text-[#a2a9b0] hover:text-white border border-transparent'
                 }`}
               >
                 <Icon className={`w-3.5 h-3.5 ${active ? 'text-[#00E0FF]' : ''}`} />
-                <span className="hidden sm:inline">{tab.label}</span>
+                <span className="hidden lg:inline">{tab.label}</span>
               </button>
             );
           })}
         </nav>
 
-        {/* Right Actions */}
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-2">
+          <LangToggle variant="studio" />
           <button
             onClick={onOpenVideo}
-            className="px-2.5 py-1 rounded-sm bg-[#21272a] hover:bg-[#2c3438] border border-[#343a3f] text-xs text-[#a2a9b0] hover:text-white font-mono-tech flex items-center gap-1.5 cursor-pointer"
+            className="px-2.5 py-1 rounded-sm bg-[#21272a] hover:bg-[#2c3438] border border-[#343a3f] text-xs text-[#00E0FF] font-mono-tech flex items-center gap-1.5 cursor-pointer"
           >
-            <Film className="w-3.5 h-3.5 text-[#00E0FF]" />
-            <span className="hidden lg:inline">60s Film</span>
-          </button>
-          <button
-            onClick={handleExportBin}
-            className="px-2.5 py-1 rounded-sm bg-[#21272a] hover:bg-[#2c3438] border border-[#343a3f] text-xs text-[#00FF66] font-mono-tech flex items-center gap-1.5 cursor-pointer"
-            title="Download synthesized LiDAR .bin point cloud"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">.BIN</span>
+            <Film className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">{t('60s Film', 'Phim 60s')}</span>
           </button>
           <button
             onClick={handleDownloadJson}
             className="px-2.5 py-1 rounded-sm bg-[#00E0FF] hover:bg-[#38e8ff] text-black font-semibold text-xs flex items-center gap-1.5 cursor-pointer"
-            title="Download 7-DOF auto-annotation JSON"
           >
             <Download className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">JSON</span>
+            <span className="hidden md:inline">{t('Export JSON', 'Xuất JSON')}</span>
+          </button>
+          <span className="h-4 w-px bg-[#343a3f]" />
+          <div
+            className="hidden sm:flex items-center gap-1.5 text-xs text-[#a2a9b0] max-w-[160px]"
+            title={user ? `${user.full_name} <${user.email}>` : undefined}
+          >
+            <UserCircle2 className="w-4 h-4 shrink-0 text-[#00E0FF]" />
+            <span className="truncate">{user?.full_name}</span>
+          </div>
+          <button
+            onClick={async () => {
+              if (loggingOut) return;
+              setLoggingOut(true);
+              await logout().catch(() => undefined);
+            }}
+            disabled={loggingOut}
+            title={t('Sign out', 'Đăng xuất')}
+            className="px-2.5 py-1 rounded-sm text-xs text-[#a2a9b0] hover:text-white hover:bg-[#21272a] border border-[#343a3f] flex items-center gap-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">{t('Sign out', 'Đăng xuất')}</span>
           </button>
         </div>
       </header>
 
-      {/* MAIN WORKSPACE BODY */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
-        {/* LEFT FOXGLOVE SIDEBAR */}
+        {/* LEFT INSPECTOR SIDEBAR */}
         {activeTab !== 'roi' && (
           <aside
             className={`shrink-0 bg-[#121619] border-r border-[#343a3f] flex flex-col transition-all duration-200 ${
@@ -484,448 +711,383 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
               {sidebarOpen && (
                 <span className="text-[11px] font-mono-tech uppercase tracking-wider text-[#a2a9b0] flex items-center gap-1.5">
                   <Sliders className="w-3 h-3 text-[#00E0FF]" />
-                  Physics &amp; Scene
+                  {t('Scene & Physics Controls', 'Điều khiển Scene & Vật lý')}
                 </span>
               )}
               <button
                 onClick={() => setSidebarOpen((v) => !v)}
                 className="p-1 text-[#a2a9b0] hover:text-white cursor-pointer"
-                title={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
+                title={sidebarOpen ? t('Collapse sidebar', 'Thu gọn thanh bên') : t('Expand sidebar', 'Mở rộng thanh bên')}
               >
-                {sidebarOpen ? (
-                  <ChevronLeft className="w-3.5 h-3.5" />
-                ) : (
-                  <ChevronRight className="w-3.5 h-3.5" />
-                )}
+                {sidebarOpen ? <ChevronLeft className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
               </button>
             </div>
 
             {sidebarOpen && (
-              <div className="flex-1 overflow-y-auto p-3 space-y-3.5">
-                {/* 1. PHYSICS WEATHER SYNTHESIS (Top Priority!) */}
-                <div className="p-3 rounded-sm bg-[#21272a] border border-[#343a3f] space-y-3">
-                  <div className="text-[10px] font-mono-tech uppercase tracking-wider text-[#00E0FF] flex items-center gap-1.5">
-                    <CloudRain className="w-3.5 h-3.5" />
-                    Physics Weather Synthesis
-                  </div>
-
-                  {/* Rain Rate */}
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between text-[11px] font-mono-tech">
-                      <span className="text-slate-200">Rain Rate (Beer-Lambert)</span>
-                      <span className="text-[#00E0FF] font-semibold">{physics.rainMmH} mm/h</span>
+              <div className="flex-1 overflow-y-auto p-3 space-y-4">
+                {activeTab === 'annotate' && (
+                  <DatasetPanel
+                    frames={uploaded}
+                    activeId={activeUpload}
+                    labelCounts={Object.fromEntries(uploaded.map((f) => [f.id, annoStore[f.id]?.length ?? 0]))}
+                    forward={uploadForward}
+                    onForward={setUploadForward}
+                    binLayout={binLayout}
+                    onBinLayout={setBinLayout}
+                    onFiles={handleFiles}
+                    onImportLabels={importLabelsForActive}
+                    onSelect={setActiveUpload}
+                    onRemove={removeFrame}
+                    onAutoLabelAll={autoLabelAll}
+                    onExport={exportDataset}
+                    busy={datasetBusy}
+                    message={datasetMsg}
+                  />
+                )}
+                {/* Scene list (hidden on the 3D Labeling tab, which uses the dataset panel) */}
+                {activeTab !== 'annotate' && (
+                  <div className="space-y-2">
+                    <div className="text-[10px] font-mono-tech uppercase tracking-wider text-[#a2a9b0]">
+                      {t('Real Singapore LiDAR Scenes (8)', 'Scene LiDAR thật Singapore (8)')}
                     </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={60}
-                      step={1}
-                      value={physics.rainMmH}
-                      onChange={(e) =>
-                        setPhysics((p) => ({ ...p, rainMmH: Number(e.target.value) }))
-                      }
-                      className="w-full accent-[#00E0FF]"
-                    />
-                  </div>
-
-                  {/* Wet Road Specular */}
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between text-[11px] font-mono-tech">
-                      <span className="text-slate-200">Wet Road Specular</span>
-                      <span className="text-[#00E0FF] font-semibold">
-                        {Math.round(physics.wetRoadLevel * 100)}%
-                      </span>
+                    <div className="space-y-1">
+                      {REAL_DEMO_SCENES.map((s, idx) => {
+                        const selected = !activeFrame && idx === sceneIdx;
+                        const nAnno = annoStore[s.id]?.length ?? 0;
+                        return (
+                          <button
+                            key={s.id}
+                            onClick={() => {
+                              setActiveUpload(null);
+                              setSceneIdx(idx);
+                            }}
+                            className={`w-full text-left px-2.5 py-2 rounded-sm border transition-colors cursor-pointer ${
+                              selected
+                                ? 'bg-[#21272a] border-[#00E0FF]/70 text-white'
+                                : 'bg-[#171c20] border-[#343a3f]/60 text-[#a2a9b0] hover:text-white hover:border-[#343a3f]'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-medium truncate">{t(s.title, s.titleVi)}</span>
+                              {nAnno > 0 ? (
+                                <span className="text-[10px] font-mono-tech text-amber-300 shrink-0">{nAnno} ▣</span>
+                              ) : s.vnGain !== undefined ? (
+                                <span className="text-[10px] font-mono-tech text-[#00FF66] shrink-0">+{s.vnGain} VRU</span>
+                              ) : (
+                                <span className="text-[10px] font-mono-tech text-[#00E0FF] shrink-0">{s.rainMmH} mm/h</span>
+                              )}
+                            </div>
+                            <div className="text-[10px] text-[#a2a9b0] truncate mt-0.5">{t(s.subtitle, s.subtitleVi)}</div>
+                          </button>
+                        );
+                      })}
                     </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      step={5}
-                      value={Math.round(physics.wetRoadLevel * 100)}
-                      onChange={(e) =>
-                        setPhysics((p) => ({ ...p, wetRoadLevel: Number(e.target.value) / 100 }))
-                      }
-                      className="w-full accent-[#00E0FF]"
-                    />
                   </div>
+                )}
 
-                  {/* Physics Feature Toggles */}
-                  <div className="grid grid-cols-2 gap-1.5 pt-0.5">
-                    <button
-                      onClick={() => setPhysics((p) => ({ ...p, enableSpray: !p.enableSpray }))}
-                      className={`py-1.5 px-2 rounded-sm text-[10px] font-mono-tech border cursor-pointer ${
-                        physics.enableSpray
-                          ? 'bg-[#00E0FF]/15 border-[#00E0FF] text-[#00E0FF]'
-                          : 'bg-[#121619] border-[#343a3f] text-[#a2a9b0]'
-                      }`}
-                    >
-                      Tire Spray: {physics.enableSpray ? 'ON' : 'OFF'}
-                    </button>
-                    <button
-                      onClick={() =>
-                        setPhysics((p) => ({ ...p, enableOcclusion: !p.enableOcclusion }))
-                      }
-                      className={`py-1.5 px-2 rounded-sm text-[10px] font-mono-tech border cursor-pointer ${
-                        physics.enableOcclusion
-                          ? 'bg-[#00FF66]/15 border-[#00FF66] text-[#00FF66]'
-                          : 'bg-[#121619] border-[#343a3f] text-[#a2a9b0]'
-                      }`}
-                    >
-                      Z-Buffer: {physics.enableOcclusion ? 'ON' : 'OFF'}
-                    </button>
-                  </div>
-                </div>
-
-                {/* 2. BASE SCAN SOURCE + UPLOAD .BIN */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-mono-tech uppercase tracking-wider text-[#a2a9b0]">
-                      Base LiDAR Scan
-                    </span>
-                    <button
-                      onClick={() => fileInputRef.current?.click()}
-                      className="px-2 py-0.5 rounded-sm bg-[#21272a] hover:bg-[#2c3438] border border-[#343a3f] text-[10px] font-mono-tech text-[#00E0FF] flex items-center gap-1 cursor-pointer"
-                    >
-                      <Upload className="w-3 h-3" /> Upload .bin
-                    </button>
-                  </div>
-
-                  {customFileName && (
-                    <div className="px-2.5 py-1.5 rounded-sm bg-[#00E0FF]/10 border border-[#00E0FF]/60 text-[11px] font-mono-tech flex items-center justify-between">
-                      <span className="truncate text-white">{customFileName}</span>
-                      <button
-                        onClick={() => setCustomFileName(null)}
-                        className="text-[10px] text-[#00E0FF] hover:underline ml-2 cursor-pointer"
-                      >
-                        Reset
-                      </button>
-                    </div>
-                  )}
-
-                  <div className="space-y-1 max-h-56 overflow-y-auto pr-0.5">
-                    {REAL_DEMO_SCENES.map((s, idx) => {
-                      const selected = !customFileName && idx === sceneIdx;
-                      return (
-                        <button
-                          key={s.id}
-                          onClick={() => {
-                            setCustomFileName(null);
-                            setSceneIdx(idx);
-                          }}
-                          className={`w-full text-left px-2.5 py-1.5 rounded-sm border transition-colors cursor-pointer ${
-                            selected
-                              ? 'bg-[#21272a] border-[#00E0FF]/70 text-white'
-                              : 'bg-[#171c20] border-[#343a3f]/60 text-[#a2a9b0] hover:text-white hover:border-[#343a3f]'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-medium truncate">{s.title}</span>
-                            {s.vnGain !== undefined ? (
-                              <span className="text-[10px] font-mono-tech text-[#00FF66] shrink-0">
-                                +{s.vnGain}
-                              </span>
-                            ) : (
-                              <span className="text-[10px] font-mono-tech text-[#00E0FF] shrink-0">
-                                {s.rainMmH} mm/h
-                              </span>
-                            )}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* 3. RENDER PALETTE & OVERLAY */}
+                {/* Weather simulation */}
                 <div className="p-3 rounded-sm bg-[#21272a] border border-[#343a3f] space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-mono-tech text-slate-200 flex items-center gap-1.5">
+                      <CloudRain className="w-3.5 h-3.5 text-[#00E0FF]" />
+                      Weather Simulation
+                    </span>
+                    <span className="text-xs font-mono-tech font-semibold text-[#00E0FF]">{weather.rainMmH} mm/h</span>
+                  </div>
+
+                  <div className="grid grid-cols-5 gap-1">
+                    {(
+                      [
+                        ['clear', t('Clear', 'Quang')],
+                        ['drizzle', t('Drizzle', 'Mưa phùn')],
+                        ['monsoon', t('Monsoon', 'Gió mùa')],
+                        ['storm', t('Storm', 'Bão')],
+                        ['fog', t('Fog', 'Sương')],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <button
+                        key={key}
+                        onClick={() => setW(WEATHER_PRESETS[key])}
+                        className="py-1 rounded-sm text-[10px] font-mono-tech border border-[#343a3f] bg-[#121619] text-[#a2a9b0] hover:text-white hover:border-[#00E0FF]/60 cursor-pointer"
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {slider(t('Rain rate', 'Lượng mưa'), weather.rainMmH, `${weather.rainMmH} mm/h`, 0, 60, 1, (v) => setW({ rainMmH: v }))}
+                  {slider(t('Wet road', 'Mặt đường ướt'), weather.wetRoad, `${Math.round(weather.wetRoad * 100)}%`, 0, 1, 0.05, (v) =>
+                    setW({ wetRoad: v }),
+                  )}
+                  {slider(
+                    t('Fog visibility', 'Tầm nhìn sương mù'),
+                    weather.fogVisM,
+                    weather.fogVisM > 0 ? `${weather.fogVisM} m` : t('off', 'tắt'),
+                    0,
+                    1000,
+                    10,
+                    (v) => setW({ fogVisM: v > 0 && v < 30 ? 30 : v }),
+                  )}
+                  {slider('Backscatter', weather.backscatter, `${Math.round(weather.backscatter * 100)}%`, 0, 1, 0.05, (v) =>
+                    setW({ backscatter: v }),
+                  )}
+                  {slider(t('Sensor max range', 'Tầm xa tối đa của Sensor'), weather.maxRange, `${weather.maxRange} m`, 20, 100, 5, (v) =>
+                    setW({ maxRange: v }),
+                  )}
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {toggle(t('Tire spray', 'Bụi nước bánh xe'), weather.spray, (v) => setW({ spray: v }))}
+                    {toggle(t('Falling rain', 'Hạt mưa rơi'), weather.animateRain, (v) => setW({ animateRain: v }))}
+                  </div>
+
+                  <div className="pt-1.5 border-t border-[#343a3f] grid grid-cols-2 gap-x-2 gap-y-0.5 text-[10px] font-mono-tech">
+                    <span className="text-[#a2a9b0]">α ({t('extinction', 'suy hao')})</span>
+                    <span className="text-right text-white">{alpha.toFixed(4)} /m</span>
+                    <span className="text-[#a2a9b0]">{t('Half-power range', 'Tầm còn 50% tín hiệu')}</span>
+                    <span className="text-right text-[#00E0FF]">{effRange.toFixed(0)} m</span>
+                    {cloudStats && (
+                      <>
+                        <span className="text-[#a2a9b0]">{t('Points kept', 'Điểm giữ lại')}</span>
+                        <span className="text-right text-white">
+                          {cloudStats.kept.toLocaleString()} / {cloudStats.raw.toLocaleString()}
+                        </span>
+                        <span className="text-[#a2a9b0]">{t('Lost to rain/fog', 'Mất do mưa/sương')}</span>
+                        <span className="text-right text-red-300">{cloudStats.droppedWeather.toLocaleString()}</span>
+                        <span className="text-[#a2a9b0]">{t('Lost on wet road', 'Mất trên đường ướt')}</span>
+                        <span className="text-right text-red-300">{cloudStats.droppedWetRoad.toLocaleString()}</span>
+                        <span className="text-[#a2a9b0]">Backscatter</span>
+                        <span className="text-right text-[#f43f5e]">+{cloudStats.backscatter.toLocaleString()}</span>
+                        <span className="text-[#a2a9b0]">{t('Spray', 'Bụi nước')}</span>
+                        <span className="text-right text-[#c084fc]">+{cloudStats.spray.toLocaleString()}</span>
+                        {(cloudStats.inserted > 0 || cloudStats.occluded > 0) && (
+                          <>
+                            <span className="text-[#a2a9b0]">{t('Inserted / occluded', 'Chèn / bị che')}</span>
+                            <span className="text-right text-[#00FF66]">
+                              +{cloudStats.inserted} / −{cloudStats.occluded}
+                            </span>
+                          </>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {/* Rendering options */}
+                <div className="p-3 rounded-sm bg-[#21272a] border border-[#343a3f] space-y-3">
                   <div className="text-[10px] font-mono-tech uppercase tracking-wider text-[#a2a9b0]">
-                    Display
+                    {t('Point Cloud Palette', 'Bảng màu Point Cloud')}
                   </div>
                   <div className="grid grid-cols-2 gap-1.5">
                     {(['cinema', 'physics', 'intensity', 'height'] as ColorMode[]).map((m) => (
                       <button
                         key={m}
                         onClick={() => setColorMode(m)}
-                        className={`py-1 px-2 rounded-sm text-[11px] font-mono-tech capitalize border cursor-pointer ${
+                        className={`py-1.5 px-2 rounded-sm text-[11px] font-mono-tech capitalize border cursor-pointer ${
                           colorMode === m
                             ? 'bg-[#00E0FF]/15 border-[#00E0FF] text-[#00E0FF]'
                             : 'bg-[#121619] border-[#343a3f] text-[#a2a9b0] hover:text-white'
                         }`}
                       >
-                        {m}
+                        {t(m, ({ cinema: 'điện ảnh', physics: 'vật lý', intensity: 'intensity', height: 'độ cao' } as Record<ColorMode, string>)[m])}
                       </button>
                     ))}
                   </div>
 
-                  {activeTab === 'synth' && (
-                    <div className="grid grid-cols-2 gap-1.5 pt-1">
-                      {(
-                        [
-                          { id: 'gt', label: 'All Boxes' },
-                          { id: 'e5', label: 'E5_v2 + New' },
-                          { id: 'compare', label: 'E0 Missed' },
-                          { id: 'none', label: 'Points Only' },
-                        ] as { id: DetectorView; label: string }[]
-                      ).map((opt) => (
-                        <button
-                          key={opt.id}
-                          onClick={() => setDetectorView(opt.id)}
-                          className={`py-1 px-2 rounded-sm text-[10px] font-mono-tech border cursor-pointer ${
-                            detectorView === opt.id
-                              ? 'bg-[#00FF66]/15 border-[#00FF66] text-[#00FF66]'
-                              : 'bg-[#121619] border-[#343a3f] text-[#a2a9b0] hover:text-white'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
+                  {activeTab === '3d' && (
+                    <div className="space-y-1.5 pt-1">
+                      <div className="text-[10px] font-mono-tech uppercase tracking-wider text-[#a2a9b0] flex items-center gap-1">
+                        <Eye className="w-3 h-3" /> {t('Detector Overlay', 'Lớp phủ Detector')}
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {(
+                          [
+                            { id: 'compare', label: t('Compare', 'So sánh') },
+                            { id: 'e5', label: t('E5_v2 Only', 'Chỉ E5_v2') },
+                            { id: 'e0', label: t('E0 Only', 'Chỉ E0') },
+                            { id: 'gt', label: 'Ground Truth' },
+                          ] as { id: DetectorView; label: string }[]
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            onClick={() => setDetectorView(opt.id)}
+                            className={`py-1.5 px-2 rounded-sm text-[11px] font-mono-tech border cursor-pointer ${
+                              detectorView === opt.id
+                                ? 'bg-[#00FF66]/15 border-[#00FF66] text-[#00FF66]'
+                                : 'bg-[#121619] border-[#343a3f] text-[#a2a9b0] hover:text-white'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   )}
 
-                  <div className="space-y-1 pt-0.5">
-                    <div className="flex justify-between text-[10px] font-mono-tech text-[#a2a9b0]">
-                      <span>Point Size</span>
-                      <span className="text-white">{pointSize.toFixed(2)}</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.08}
-                      max={0.3}
-                      step={0.01}
-                      value={pointSize}
-                      onChange={(e) => setPointSize(Number(e.target.value))}
-                      className="w-full accent-[#00E0FF]"
-                    />
-                  </div>
+                  {slider(t('Point Size', 'Kích thước điểm'), pointSize, pointSize.toFixed(2), 0.08, 0.3, 0.01, setPointSize)}
                 </div>
+
+                {/* Object insertion (hidden in labeling mode, which edits its own cuboids) */}
+                {activeTab !== 'annotate' && (
+                  <div className="p-3 rounded-sm bg-[#21272a] border border-[#343a3f] space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-mono-tech uppercase tracking-wider text-[#a2a9b0]">
+                        {t('VN Actor Injection', 'Object Insertion VN')}
+                      </span>
+                      {extraBoxes.length > 0 && (
+                        <button
+                          onClick={() => {
+                            setExtraBoxes([]);
+                            setSelectedBoxId(null);
+                            setInjectNotice('');
+                          }}
+                          className="text-[10px] font-mono-tech text-red-400 hover:text-red-300 flex items-center gap-1 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" /> {t('Reset', 'Đặt lại')} ({extraBoxes.length})
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          ['motorbike', t('Motorbike', 'Xe máy')],
+                          ['pedestrian', t('Pedestrian', 'Người đi bộ')],
+                          ['car', t('Car', 'Ô tô')],
+                        ] as const
+                      ).map(([cls, label]) => (
+                        <button
+                          key={cls}
+                          onClick={() => injectVnActor(cls)}
+                          disabled={!pointsBuffer}
+                          className="py-1.5 px-1 rounded-sm bg-[#121619] hover:bg-[#1a2228] border text-[11px] font-mono-tech flex items-center justify-center gap-1 cursor-pointer disabled:opacity-40"
+                          style={{ color: classColor(cls), borderColor: `${classColor(cls)}73` }}
+                        >
+                          <Plus className="w-3 h-3" /> {label}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="text-[10px] text-[#a2a9b0] leading-relaxed">
+                      {injectNotice ||
+                        t(
+                          'Ground Alignment + Collision Detection + ray-cast returns with Occlusion of background points.',
+                          'Ground Alignment + Collision Detection + mô phỏng tia LiDAR, có Occlusion các điểm nền phía sau.',
+                        )}
+                    </p>
+                  </div>
+                )}
+
+                {/* Synth & Draw: click-to-place / drag-to-draw tool, 3D Viewport tab only */}
+                {activeTab === '3d' && (
+                  <div className="p-3 rounded-sm bg-[#21272a] border border-[#343a3f] space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-mono-tech uppercase tracking-wider text-[#a2a9b0]">
+                        {t('Synth & Draw Tool', 'Công cụ Synth & Draw')}
+                      </span>
+                      <button
+                        onClick={handleExportBin}
+                        disabled={!pointsBuffer}
+                        className="text-[10px] font-mono-tech text-[#00FF66] hover:text-[#5dffa0] flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                        title={t('Download synthesized LiDAR .bin point cloud', 'Tải xuống point cloud .bin đã tổng hợp')}
+                      >
+                        <Download className="w-3 h-3" /> .BIN
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-5 gap-1">
+                      {(
+                        [
+                          { id: 'orbit' as const, icon: MousePointer2, title: t('Orbit', 'Quỹ đạo') },
+                          { id: 'place_motorbike' as const, icon: Bike, title: t('Place motorbike', 'Đặt xe máy') },
+                          { id: 'place_pedestrian' as const, icon: User, title: t('Place pedestrian', 'Đặt người đi bộ') },
+                          { id: 'place_car' as const, icon: Car, title: t('Place car', 'Đặt ô tô') },
+                          { id: 'draw_box' as const, icon: SquareDashedMousePointer, title: t('Draw 3D box', 'Vẽ box 3D') },
+                        ]
+                      ).map((tool) => {
+                        const Icon = tool.icon;
+                        const active = activeTool === tool.id;
+                        return (
+                          <button
+                            key={tool.id}
+                            onClick={() => setActiveTool(tool.id)}
+                            title={tool.title}
+                            className={`py-1.5 rounded-sm flex items-center justify-center border cursor-pointer ${
+                              active
+                                ? 'bg-[#00E0FF]/15 border-[#00E0FF] text-[#00E0FF]'
+                                : 'bg-[#121619] border-[#343a3f] text-[#a2a9b0] hover:text-white'
+                            }`}
+                          >
+                            <Icon className="w-3.5 h-3.5" />
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className="text-[10px] text-[#a2a9b0] leading-relaxed">
+                      {t(
+                        'Click the road to place, or drag to draw a custom box. Esc returns to Orbit · Delete removes the selected object.',
+                        'Bấm vào mặt đường để đặt, hoặc kéo để vẽ box tuỳ ý. Esc để về Quỹ đạo · Delete để xoá object đang chọn.',
+                      )}
+                    </p>
+                    {extraBoxes.length > 0 && (
+                      <div className="space-y-1 pt-1 border-t border-[#343a3f] max-h-40 overflow-y-auto">
+                        {extraBoxes.map((b) => {
+                          const sel = b.id === selectedBoxId;
+                          return (
+                            <button
+                              key={b.id}
+                              onClick={() => setSelectedBoxId(sel ? null : b.id)}
+                              className={`w-full flex items-center justify-between gap-2 px-2 py-1 rounded-sm border text-[11px] font-mono-tech cursor-pointer ${
+                                sel
+                                  ? 'bg-[#121619] border-[#00E0FF]/70 text-white'
+                                  : 'bg-[#171c20] border-[#343a3f]/60 text-[#a2a9b0] hover:text-white'
+                              }`}
+                            >
+                              <span className="truncate" style={{ color: classColor(b.class) }}>
+                                {b.id}
+                              </span>
+                              <Trash2
+                                className="w-3 h-3 shrink-0 text-red-400 hover:text-red-300"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  deleteExtraBox(b.id);
+                                }}
+                              />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </aside>
         )}
 
-        {/* CENTER CONTENT AREA */}
-        <main className="flex-1 flex flex-col min-w-0 bg-black relative">
-          {/* TAB 1: SYNTH & DRAW INTERACTIVE 3D AUTHORING */}
-          {activeTab === 'synth' && (
-            <div className="flex-1 relative min-h-0 bg-black">
-              <LidarViewport
-                pointsBuffer={pointsBuffer}
-                gtBoxes={manifest?.gt_boxes ?? []}
-                predE0={manifest?.pred_e0 ?? []}
-                predE5={manifest?.pred_e5 ?? []}
-                extraBoxes={extraBoxes}
-                colorMode={colorMode}
-                detectorView={detectorView}
-                cameraPreset={cameraPreset}
-                pointSize={pointSize}
-                physics={physics}
-                activeTool={activeTool}
-                selectedBoxId={selectedBoxId}
-                onPlaceObject={handlePlaceObject}
-                onDrawBoxComplete={handleDrawBoxComplete}
-                onPointCountChange={setSynthPointCount}
-              />
-
-              {/* Floating Minimalist Foxglove Tool Strip (Top-Left) */}
-              <div className="absolute top-3 left-3 z-10 flex flex-wrap items-center gap-1.5">
-                <div className="flex items-center gap-1 bg-[#21272a]/95 backdrop-blur-md border border-[#343a3f] rounded-sm p-1">
-                  {toolButtons.map((t) => {
-                    const Icon = t.icon;
-                    const active = activeTool === t.id;
-                    return (
-                      <button
-                        key={t.id}
-                        onClick={() => setActiveTool(t.id)}
-                        className={`px-2.5 py-1.5 rounded-sm text-[11px] font-mono-tech flex items-center gap-1.5 transition-colors cursor-pointer border ${
-                          active
-                            ? 'bg-[#00E0FF]/20 border-[#00E0FF] text-white'
-                            : 'bg-transparent border-transparent text-[#c1c7cd] hover:bg-[#121619] hover:text-white'
-                        }`}
-                      >
-                        <Icon className={`w-3.5 h-3.5 ${active ? 'text-[#00E0FF]' : t.accent ?? ''}`} />
-                        <span>{t.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {activeTool !== 'orbit' && (
-                  <div className="px-2.5 py-1.5 rounded-sm bg-black/85 border border-[#00E0FF]/50 text-[11px] font-mono-tech text-[#00E0FF]">
-                    {activeTool === 'draw_box'
-                      ? 'Drag on road to draw 3D box · Right-drag orbit · ESC exit'
-                      : 'Click anywhere on 3D road to place · Right-drag orbit · ESC exit'}
-                  </div>
-                )}
-              </div>
-
-              {/* Right Docked Authoring & Telemetry Inspector (#21272a) */}
-              <div className="absolute top-3 right-3 z-10 w-64 bg-[#21272a]/92 backdrop-blur-md border border-[#343a3f] rounded-sm p-3 space-y-3 text-xs font-mono-tech max-h-[calc(100%-24px)] overflow-y-auto">
-                <div className="flex items-center justify-between border-b border-[#343a3f] pb-1.5">
-                  <span className="text-[11px] text-[#00E0FF] uppercase tracking-wider">
-                    Scene Telemetry
-                  </span>
-                  <span className="text-[10px] text-[#00FF66]">
-                    {synthPointCount.toLocaleString()} pts
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 gap-y-1 text-[11px]">
-                  <span className="text-[#a2a9b0]">Rain / Wet</span>
-                  <span className="text-right text-white">
-                    {physics.rainMmH} mm/h · {Math.round(physics.wetRoadLevel * 100)}%
-                  </span>
-                  <span className="text-[#a2a9b0]">Authored Actors</span>
-                  <span className="text-right text-[#00FF66]">{extraBoxes.length}</span>
-                  <span className="text-[#a2a9b0]">Total 3D Labels</span>
-                  <span className="text-right text-white">{gtCount}</span>
-                </div>
-
-                {/* Authored / Drawn Object List */}
-                <div className="border-t border-[#343a3f] pt-2.5 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] uppercase tracking-wider text-[#a2a9b0]">
-                      Created Objects ({extraBoxes.length})
-                    </span>
-                    {extraBoxes.length > 0 && (
-                      <button
-                        onClick={() => {
-                          setExtraBoxes([]);
-                          setSelectedBoxId(null);
-                        }}
-                        className="text-[10px] text-red-400 hover:text-red-300 flex items-center gap-1 cursor-pointer"
-                      >
-                        <RotateCcw className="w-3 h-3" /> Clear
-                      </button>
-                    )}
-                  </div>
-
-                  {extraBoxes.length === 0 ? (
-                    <div className="text-[11px] text-[#a2a9b0] bg-[#121619] border border-[#343a3f] rounded-sm p-2 leading-relaxed">
-                      Pick <span className="text-[#00FF66]">+ Motorbike</span>,{' '}
-                      <span className="text-amber-300">+ Pedestrian</span>, or{' '}
-                      <span className="text-[#00E0FF]">Draw 3D Box</span> above and click on the
-                      3D road.
-                    </div>
-                  ) : (
-                    <div className="space-y-1 max-h-32 overflow-y-auto">
-                      {extraBoxes.map((b) => {
-                        const sel = b.id === selectedBoxId;
-                        return (
-                          <div
-                            key={b.id}
-                            onClick={() => setSelectedBoxId(b.id)}
-                            className={`px-2 py-1.5 rounded-sm border flex items-center justify-between cursor-pointer ${
-                              sel
-                                ? 'bg-[#00E0FF]/15 border-[#00E0FF] text-white'
-                                : 'bg-[#121619] border-[#343a3f] text-slate-300 hover:border-[#525960]'
-                            }`}
-                          >
-                            <span className="text-[11px] truncate">
-                              {b.class} ({b.cx.toFixed(1)}, {b.cy.toFixed(1)})
-                            </span>
-                            <button
-                              onClick={(ev) => {
-                                ev.stopPropagation();
-                                deleteBox(b.id);
-                              }}
-                              className="text-[#a2a9b0] hover:text-red-400 p-0.5 cursor-pointer"
-                              title="Delete object"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-
-                {/* Selected Object Transform Inspector (X / Y / Yaw / Class) */}
-                {selectedBox && (
-                  <div className="border-t border-[#343a3f] pt-2.5 space-y-2">
-                    <div className="text-[10px] uppercase tracking-wider text-[#00E0FF]">
-                      Edit Selected Box
-                    </div>
-
-                    <div className="grid grid-cols-3 gap-1">
-                      {(['motorbike', 'pedestrian', 'car'] as const).map((cls) => (
-                        <button
-                          key={cls}
-                          onClick={() => updateSelectedBox({ class: cls })}
-                          className={`py-1 rounded-sm text-[10px] capitalize border cursor-pointer ${
-                            selectedBox.class === cls
-                              ? 'bg-[#00E0FF]/20 border-[#00E0FF] text-white'
-                              : 'bg-[#121619] border-[#343a3f] text-[#a2a9b0]'
-                          }`}
-                        >
-                          {cls.slice(0, 4)}
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-[10px] text-[#a2a9b0]">
-                        <span>X (Forward)</span>
-                        <span className="text-white">{selectedBox.cx.toFixed(1)} m</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={-30}
-                        max={45}
-                        step={0.5}
-                        value={selectedBox.cx}
-                        onChange={(e) => updateSelectedBox({ cx: Number(e.target.value) })}
-                        className="w-full accent-[#00E0FF]"
-                      />
-                    </div>
-
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-[10px] text-[#a2a9b0]">
-                        <span>Y (Lateral)</span>
-                        <span className="text-white">{selectedBox.cy.toFixed(1)} m</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={-25}
-                        max={25}
-                        step={0.5}
-                        value={selectedBox.cy}
-                        onChange={(e) => updateSelectedBox({ cy: Number(e.target.value) })}
-                        className="w-full accent-[#00E0FF]"
-                      />
-                    </div>
-
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-[10px] text-[#a2a9b0]">
-                        <span>Yaw (Heading)</span>
-                        <span className="text-white">
-                          {Math.round((selectedBox.yaw * 180) / Math.PI)}°
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={-180}
-                        max={180}
-                        step={5}
-                        value={Math.round((selectedBox.yaw * 180) / Math.PI)}
-                        onChange={(e) =>
-                          updateSelectedBox({
-                            yaw: Number(((Number(e.target.value) * Math.PI) / 180).toFixed(3)),
-                          })
-                        }
-                        className="w-full accent-[#00FF66]"
-                      />
-                    </div>
-                  </div>
-                )}
+        {/* CENTER CONTENT */}
+        <main
+          className="flex-1 flex flex-col min-w-0 bg-black relative"
+          onDragOver={(e) => {
+            if (activeTab !== 'annotate' || !e.dataTransfer.types.includes('Files')) return;
+            e.preventDefault();
+            setDragOver(true);
+          }}
+          onDragLeave={(e) => {
+            if (e.currentTarget === e.target) setDragOver(false);
+          }}
+          onDrop={(e) => {
+            if (activeTab !== 'annotate') return;
+            e.preventDefault();
+            setDragOver(false);
+            const files = Array.from(e.dataTransfer.files);
+            if (files.length) handleFiles(files);
+          }}
+        >
+          {dragOver && (
+            <div className="absolute inset-0 z-30 bg-[#00E0FF]/10 border-2 border-dashed border-[#00E0FF] flex items-center justify-center pointer-events-none">
+              <div className="px-4 py-3 rounded-sm bg-[#121619] border border-[#00E0FF] text-sm font-mono-tech text-[#00E0FF]">
+                {t('Drop point clouds (.bin .pcd .ply .xyz) and label .json files', 'Thả point cloud (.bin .pcd .ply .xyz) và file label .json')}
               </div>
             </div>
           )}
-
-          {/* TAB 2: SYNCHRONIZED SPLIT-SCREEN (E0 vs E5_v2) */}
           {activeTab === 'split' && (
             <div className="flex-1 grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-[#343a3f] min-h-0 relative">
-              {/* Left Pane: E0 Clear-Only Baseline */}
               <div className="relative min-h-0 bg-black">
                 <LidarViewport
                   pointsBuffer={pointsBuffer}
@@ -937,24 +1099,36 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
                   detectorView="e0_missed"
                   cameraPreset={cameraPreset}
                   pointSize={pointSize}
-                  physics={physics}
+                  weather={weather}
                   syncCamera={leftSyncCam}
                   onCameraMove={handleLeftCameraMove}
                 />
-
                 <div className="absolute top-3 left-3 z-10 bg-[#21272a]/92 backdrop-blur-md border border-[#343a3f] rounded-sm px-3 py-2 space-y-1 pointer-events-none">
                   <div className="flex items-center gap-2 text-[11px] font-mono-tech text-red-400 uppercase tracking-wider">
                     <span className="w-2 h-2 rounded-full bg-red-500" />
-                    E0 · Clear-Only Baseline
+                    {t('E0 · Clear-Only Baseline', 'E0 · Baseline chỉ trời quang')}
                   </div>
                   <div className="text-xs font-mono-tech text-slate-200">
-                    Detected: <strong className="text-white">{e0Count}</strong> / {gtCount} GT ·{' '}
-                    <span className="text-red-400">Missed: {Math.max(0, gtCount - e0Count)}</span>
+                    TP <strong className="text-white">{metrics.m0.tp.length}</strong> / {metrics.gt} GT ·{' '}
+                    <span className="text-red-400">
+                      {t('Missed', 'Bỏ sót')}: {metrics.m0.fn.length}
+                    </span>{' '}
+                    · <span className="text-orange-400">FP {metrics.m0.fp.length}</span>
+                  </div>
+                </div>
+                <div className="absolute top-3 right-3 z-10 bg-[#21272a]/90 backdrop-blur-md border border-[#343a3f] rounded-sm px-2.5 py-2 text-[10px] font-mono-tech space-y-1 text-slate-300 pointer-events-none">
+                  <div className="flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-xs bg-[#937af6]" /> E0 TP
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-xs bg-red-500" /> {t('Missed GT (FN)', 'GT bị bỏ sót (FN)')}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-xs bg-orange-500" /> {t('False positive', 'Phát hiện sai (FP)')}
                   </div>
                 </div>
               </div>
 
-              {/* Right Pane: E5_v2 LiDARSynthV */}
               <div className="relative min-h-0 bg-black">
                 <LidarViewport
                   pointsBuffer={pointsBuffer}
@@ -966,53 +1140,135 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
                   detectorView="e5"
                   cameraPreset={cameraPreset}
                   pointSize={pointSize}
-                  physics={physics}
+                  weather={weather}
                   syncCamera={rightSyncCam}
                   onCameraMove={handleRightCameraMove}
+                  onStats={setCloudStats}
                 />
-
                 <div className="absolute top-3 left-3 z-10 bg-[#21272a]/92 backdrop-blur-md border border-[#00FF66]/45 rounded-sm px-3 py-2 space-y-1 pointer-events-none">
                   <div className="flex items-center gap-2 text-[11px] font-mono-tech text-[#00FF66] uppercase tracking-wider">
                     <span className="w-2 h-2 rounded-full bg-[#00FF66]" />
                     E5_v2 · LiDARSynthV Engine
                   </div>
                   <div className="text-xs font-mono-tech text-slate-200">
-                    Detected: <strong className="text-[#00FF66]">{e5Count}</strong> / {gtCount} GT ·{' '}
-                    <span className="text-[#00E0FF]">
-                      {deltaBoxes >= 0 ? `+${deltaBoxes}` : deltaBoxes} vs E0
-                    </span>
+                    TP <strong className="text-[#00FF66]">{metrics.m5.tp.length}</strong> / {metrics.allGt} GT ·{' '}
+                    <span className="text-red-400">
+                      {t('Missed', 'Bỏ sót')}: {metrics.m5.fn.length}
+                    </span>{' '}
+                    · <span className="text-orange-400">FP {metrics.m5.fp.length}</span>
+                  </div>
+                  <div className="text-[11px] font-mono-tech text-[#00E0FF]">
+                    {t('Recovered vs E0', 'Phát hiện thêm so với E0')}:{' '}
+                    {metrics.m5.tp.length - metrics.m0.tp.length >= 0 ? '+' : ''}
+                    {metrics.m5.tp.length - metrics.m0.tp.length} TP
                   </div>
                 </div>
-
                 <div className="absolute top-3 right-3 z-10 bg-[#21272a]/90 backdrop-blur-md border border-[#343a3f] rounded-sm px-2.5 py-2 text-[10px] font-mono-tech space-y-1 text-slate-300 pointer-events-none">
                   <div className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-xs bg-[#00FF66]" /> Motorbike ({classCounts.motorbike})
+                    <span className="w-2 h-2 rounded-xs bg-[#00FF66]" /> {t('Motorbike', 'Xe máy')} TP ({metrics.byClass.motorbike ?? 0})
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-xs bg-[#00E0FF]" /> Car ({classCounts.car})
+                    <span className="w-2 h-2 rounded-xs bg-[#00E0FF]" /> {t('Car', 'Ô tô')} TP ({metrics.byClass.car ?? 0})
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-xs bg-amber-400" /> Pedestrian ({classCounts.pedestrian})
+                    <span className="w-2 h-2 rounded-xs bg-amber-400" /> {t('Pedestrian', 'Người đi bộ')} TP ({metrics.byClass.pedestrian ?? 0})
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-xs bg-red-500" /> Missed by E0
+                    <span className="w-2 h-2 rounded-xs bg-red-500" /> {t('Missed GT (FN)', 'GT bị bỏ sót (FN)')}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-xs bg-orange-500" /> {t('False positive', 'Phát hiện sai (FP)')}
                   </div>
                 </div>
               </div>
             </div>
           )}
 
-          {/* TAB 3: AUTO-LABELS JSON INSPECTOR */}
+          {activeTab === '3d' && (
+            <div className="flex-1 relative min-h-0 bg-black">
+              <LidarViewport
+                pointsBuffer={pointsBuffer}
+                gtBoxes={manifest?.gt_boxes ?? []}
+                predE0={manifest?.pred_e0 ?? []}
+                predE5={manifest?.pred_e5 ?? []}
+                extraBoxes={extraBoxes}
+                colorMode={colorMode}
+                detectorView={detectorView}
+                cameraPreset={cameraPreset}
+                pointSize={pointSize}
+                weather={weather}
+                onStats={setCloudStats}
+                activeTool={activeTool}
+                selectedBoxId={selectedBoxId}
+                onPlaceObject={handlePlaceObject}
+                onDrawBoxComplete={handleDrawBoxComplete}
+              />
+              <div className="absolute top-3 right-3 z-10 w-64 bg-[#21272a]/92 backdrop-blur-md border border-[#343a3f] rounded-sm p-3 space-y-2.5 text-xs font-mono-tech">
+                <div className="flex items-center justify-between border-b border-[#343a3f] pb-1.5">
+                  <span className="text-[11px] text-[#00E0FF] uppercase tracking-wider">
+                    {t('Frame Telemetry', 'Telemetry của Frame')}
+                  </span>
+                  <span className="text-[10px] text-[#00FF66]">LIVE</span>
+                </div>
+                <div className="grid grid-cols-2 gap-y-1.5 text-[11px]">
+                  <span className="text-[#a2a9b0]">Scene</span>
+                  <span className="text-right text-white truncate">{currentSceneMeta.id}</span>
+                  <span className="text-[#a2a9b0]">{t('Points shown', 'Điểm hiển thị')}</span>
+                  <span className="text-right text-white">
+                    {(cloudStats ? cloudStats.kept + cloudStats.inserted + cloudStats.backscatter + cloudStats.spray : 0).toLocaleString()}
+                  </span>
+                  <span className="text-[#a2a9b0]">{t('Rain Rate', 'Lượng mưa')}</span>
+                  <span className="text-right text-[#00E0FF]">{weather.rainMmH} mm/h</span>
+                  <span className="text-[#a2a9b0]">E0 TP / FP</span>
+                  <span className="text-right text-red-400">
+                    {metrics.m0.tp.length} / {metrics.m0.fp.length}
+                  </span>
+                  <span className="text-[#a2a9b0]">E5_v2 TP / FP</span>
+                  <span className="text-right text-[#00FF66]">
+                    {metrics.m5.tp.length} / {metrics.m5.fp.length}
+                  </span>
+                  <span className="text-[#a2a9b0]">Ground Truth</span>
+                  <span className="text-right text-white">
+                    {metrics.allGt} {t('boxes', 'box')}
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'annotate' && (
+            <AnnotationWorkspace
+              sceneId={sceneKey}
+              forward={activeFrame?.forward ?? 'y'}
+              manifest={manifest}
+              pointsBuffer={pointsBuffer}
+              weather={weather}
+              colorMode={colorMode}
+              pointSize={pointSize}
+              cameraPreset={cameraPreset}
+              annotations={sceneAnnotations}
+              onChange={setSceneAnnotations}
+              autoThreshold={autoThreshold}
+              onAutoThreshold={updateAutoThreshold}
+            />
+          )}
+
           {activeTab === 'json' && (
             <div className="flex-1 bg-[#121619] p-5 overflow-hidden flex flex-col gap-3">
               <div className="flex items-center justify-between bg-[#21272a] border border-[#343a3f] rounded-sm px-4 py-2.5">
                 <div className="space-y-0.5">
                   <div className="text-xs font-semibold text-white">
-                    Auto-Generated 3D Bounding-Box Manifest (7-DOF LiDAR Coordinates)
+                    {t(
+                      'Auto-Generated 3D Bounding-Box Manifest (7-DOF LiDAR Coordinates)',
+                      'Manifest 3D Bounding Box tự sinh (Coordinate System LiDAR 7-DOF)',
+                    )}
                   </div>
                   <div className="text-[11px] font-mono-tech text-[#a2a9b0]">
-                    {manifest?.scene_id ?? '...'} · {gtCount} total labels · {extraBoxes.length} authored
-                    in Studio
+                    {manifest?.scene_id ?? '...'} ·{' '}
+                    {t(
+                      `${metrics.allGt} GT boxes · ${extraBoxes.length} live inserted · ${sceneAnnotations.length} manual cuboids`,
+                      `${metrics.allGt} box GT · ${extraBoxes.length} chèn trực tiếp · ${sceneAnnotations.length} cuboid gán tay`,
+                    )}
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -1022,11 +1278,11 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
                   >
                     {copiedJson ? (
                       <>
-                        <Check className="w-3.5 h-3.5 text-[#00FF66]" /> Copied
+                        <Check className="w-3.5 h-3.5 text-[#00FF66]" /> {t('Copied', 'Đã sao chép')}
                       </>
                     ) : (
                       <>
-                        <Copy className="w-3.5 h-3.5" /> Copy JSON
+                        <Copy className="w-3.5 h-3.5" /> {t('Copy JSON', 'Sao chép JSON')}
                       </>
                     )}
                   </button>
@@ -1034,66 +1290,54 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
                     onClick={handleDownloadJson}
                     className="px-3 py-1.5 rounded-sm bg-[#00E0FF] text-black font-semibold text-xs flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Download className="w-3.5 h-3.5" /> Download JSON
+                    <Download className="w-3.5 h-3.5" /> {t('Download', 'Tải xuống')}
                   </button>
                 </div>
               </div>
               <pre className="flex-1 overflow-auto bg-black border border-[#343a3f] rounded-sm p-4 font-mono-tech text-xs text-slate-300 leading-relaxed select-text">
-                {exportPayload || 'Loading scene manifest...'}
+                {exportPayload || t('Loading scene manifest...', 'Đang tải manifest của scene...')}
               </pre>
             </div>
           )}
 
-          {/* TAB 4: VERIFIED BENCHMARK & ROI CALCULATOR */}
           {activeTab === 'roi' && (
             <div className="flex-1 min-h-0 overflow-hidden bg-[#121619]">
               <RoiDashboard />
             </div>
           )}
 
-          {/* Loading / Error Overlay on 3D views */}
-          {(activeTab === 'synth' || activeTab === 'split') && (loading || loadError) && (
+          {is3dTab && (loading || loadError) && (
             <div className="absolute inset-0 z-20 bg-black/75 flex items-center justify-center">
               <div className="px-4 py-3 rounded-sm bg-[#21272a] border border-[#343a3f] text-xs font-mono-tech text-slate-200">
-                {loadError ? `Error: ${loadError}` : `Loading ${currentSceneMeta.id} point cloud...`}
+                {loadError
+                  ? `${t('Error', 'Lỗi')}: ${loadError}`
+                  : t(`Loading ${currentSceneMeta.id} point cloud...`, `Đang tải point cloud ${currentSceneMeta.id}...`)}
               </div>
             </div>
           )}
 
-          {/* FOXGLOVE BOTTOM TIMELINE & CAMERA BAR */}
-          {(activeTab === 'synth' || activeTab === 'split') && (
+          {/* BOTTOM TIMELINE & CAMERA BAR */}
+          {is3dTab && (
             <div className="h-11 shrink-0 bg-[#121619] border-t border-[#343a3f] px-3 flex items-center justify-between gap-4">
               <div className="flex items-center gap-2 min-w-0 flex-1">
                 <button
-                  onClick={() => {
-                    setCustomFileName(null);
-                    setSceneIdx(
-                      (prev) => (prev - 1 + REAL_DEMO_SCENES.length) % REAL_DEMO_SCENES.length,
-                    );
-                  }}
+                  onClick={() => stepScene(-1)}
                   className="p-1.5 rounded-sm bg-[#21272a] hover:bg-[#2c3438] border border-[#343a3f] text-slate-200 cursor-pointer"
-                  title="Previous scene"
+                  title={t('Previous scene', 'Scene trước')}
                 >
                   <SkipBack className="w-3.5 h-3.5" />
                 </button>
                 <button
                   onClick={() => setAutoPlayScenes((v) => !v)}
                   className="p-1.5 rounded-sm bg-[#00E0FF] hover:bg-[#38e8ff] text-black cursor-pointer"
-                  title={autoPlayScenes ? 'Pause scene cycle' : 'Auto-cycle scenes'}
+                  title={autoPlayScenes ? t('Pause scene cycle', 'Dừng chuyển scene') : t('Auto-cycle scenes', 'Tự động chuyển scene')}
                 >
-                  {autoPlayScenes ? (
-                    <Pause className="w-3.5 h-3.5" />
-                  ) : (
-                    <Play className="w-3.5 h-3.5" />
-                  )}
+                  {autoPlayScenes ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
                 </button>
                 <button
-                  onClick={() => {
-                    setCustomFileName(null);
-                    setSceneIdx((prev) => (prev + 1) % REAL_DEMO_SCENES.length);
-                  }}
+                  onClick={() => stepScene(1)}
                   className="p-1.5 rounded-sm bg-[#21272a] hover:bg-[#2c3438] border border-[#343a3f] text-slate-200 cursor-pointer"
-                  title="Next scene"
+                  title={t('Next scene', 'Scene tiếp theo')}
                 >
                   <SkipForward className="w-3.5 h-3.5" />
                 </button>
@@ -1103,12 +1347,12 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
                     <button
                       key={s.id}
                       onClick={() => {
-                        setCustomFileName(null);
+                        setActiveUpload(null);
                         setSceneIdx(idx);
                       }}
-                      title={s.title}
+                      title={t(s.title, s.titleVi)}
                       className={`h-2 flex-1 rounded-xs transition-colors cursor-pointer ${
-                        !customFileName && idx === sceneIdx
+                        !activeFrame && idx === sceneIdx
                           ? 'bg-[#00E0FF]'
                           : idx < 5
                             ? 'bg-[#343a3f] hover:bg-[#525960]'
@@ -1119,9 +1363,10 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
                 </div>
 
                 <span className="text-[11px] font-mono-tech text-[#a2a9b0] truncate">
-                  {customFileName
-                    ? `Custom · ${customFileName}`
-                    : `${sceneIdx + 1}/${REAL_DEMO_SCENES.length} · ${currentSceneMeta.title}`}
+                  {activeFrame
+                    ? `${t('Dataset', 'Dataset')} ${uploaded.findIndex((f) => f.id === activeFrame.id) + 1}/${uploaded.length}`
+                    : `${sceneIdx + 1}/${REAL_DEMO_SCENES.length}`}{' '}
+                  · <span className="text-slate-200">{sceneTitle}</span>
                 </span>
               </div>
 
@@ -1130,22 +1375,24 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({
                   [
                     { id: 'ego3d', label: 'Ego 3D' },
                     { id: 'bev', label: 'BEV' },
-                    { id: 'orbit', label: 'Orbit' },
+                    { id: 'orbit', label: t('Orbit', 'Quỹ đạo') },
                     { id: 'flythrough', label: 'FPV' },
                   ] as { id: CameraPreset; label: string }[]
-                ).map((cam) => (
-                  <button
-                    key={cam.id}
-                    onClick={() => setCameraPreset(cam.id)}
-                    className={`px-2 py-1 rounded-sm text-[11px] font-mono-tech border cursor-pointer ${
-                      cameraPreset === cam.id
-                        ? 'bg-[#21272a] border-[#00E0FF] text-[#00E0FF]'
-                        : 'bg-transparent border-[#343a3f] text-[#a2a9b0] hover:text-white'
-                    }`}
-                  >
-                    {cam.label}
-                  </button>
-                ))}
+                )
+                  .filter((c) => activeTab !== 'annotate' || c.id === 'ego3d' || c.id === 'bev')
+                  .map((cam) => (
+                    <button
+                      key={cam.id}
+                      onClick={() => setCameraPreset(cam.id)}
+                      className={`px-2 py-1 rounded-sm text-[11px] font-mono-tech border cursor-pointer ${
+                        cameraPreset === cam.id
+                          ? 'bg-[#21272a] border-[#00E0FF] text-[#00E0FF]'
+                          : 'bg-transparent border-[#343a3f] text-[#a2a9b0] hover:text-white'
+                      }`}
+                    >
+                      {cam.label}
+                    </button>
+                  ))}
               </div>
             </div>
           )}

@@ -1,0 +1,268 @@
+/**
+ * Client-side LiDAR weather simulation.
+ *
+ *  - Rain extinction (Beer-Lambert, calibrated alpha = alpha_scale · 0.0085 · R^0.63, two-way)
+ *  - Fog extinction (Koschmieder: alpha = 3.912 / visibility)
+ *  - Wet-road specular dropout + intensity loss on ground returns
+ *  - Near-field raindrop backscatter returns
+ *  - Tire spray plumes behind vehicles
+ *  - Sensor max-range cut
+ *  - Inserted objects: ray-cast returns + range-image occlusion of the background
+ */
+import type { Box3D, ColorMode } from '../types';
+import {
+  STRIDE,
+  getGround,
+  hash01,
+  isEgoPoint,
+  makeOcclusionTester,
+  raycastObjectPoints,
+  localDeltaToWorld,
+} from './geometry';
+
+export interface WeatherSim {
+  rainMmH: number;
+  wetRoad: number; // 0..1
+  spray: boolean;
+  fogVisM: number; // 0 = no fog, else meteorological visibility in metres
+  backscatter: number; // 0..1
+  maxRange: number; // metres
+  alphaScale: number; // calibrated rain extinction scale
+  animateRain: boolean;
+}
+
+export const DEFAULT_WEATHER: WeatherSim = {
+  rainMmH: 35,
+  wetRoad: 0.9,
+  spray: false,
+  fogVisM: 0,
+  backscatter: 0.5,
+  maxRange: 75,
+  alphaScale: 0.2,
+  animateRain: false,
+};
+
+export const WEATHER_PRESETS: Record<'clear' | 'drizzle' | 'monsoon' | 'storm' | 'fog', Partial<WeatherSim>> = {
+  clear: { rainMmH: 0, wetRoad: 0, spray: false, fogVisM: 0, backscatter: 0 },
+  drizzle: { rainMmH: 5, wetRoad: 0.4, spray: false, fogVisM: 0, backscatter: 0.3 },
+  monsoon: { rainMmH: 35, wetRoad: 0.9, spray: true, fogVisM: 0, backscatter: 0.5 },
+  storm: { rainMmH: 55, wetRoad: 1, spray: true, fogVisM: 400, backscatter: 0.8 },
+  fog: { rainMmH: 0, wetRoad: 0.3, spray: false, fogVisM: 120, backscatter: 0.2 },
+};
+
+/** One-way extinction coefficient (1/m). */
+export function extinction(w: WeatherSim): number {
+  const rain = w.rainMmH > 0.5 ? w.alphaScale * 0.0085 * Math.pow(w.rainMmH, 0.63) : 0;
+  const fog = w.fogVisM > 0 ? 3.912 / w.fogVisM : 0;
+  return rain + fog;
+}
+
+/** Range at which the two-way transmittance halves (a readable "effective range"). */
+export function halfPowerRange(w: WeatherSim): number {
+  const a = extinction(w);
+  return a > 0 ? Math.min(w.maxRange, Math.log(2) / (2 * a)) : w.maxRange;
+}
+
+export interface CloudStats {
+  raw: number;
+  kept: number;
+  droppedWeather: number;
+  droppedWetRoad: number;
+  droppedRange: number;
+  occluded: number;
+  egoRemoved: number;
+  backscatter: number;
+  spray: number;
+  inserted: number;
+}
+
+export interface CloudResult {
+  positions: Float32Array; // Three.js coords (x, z, -y)
+  colors: Float32Array;
+  stats: CloudStats;
+  /** Simulated LiDAR frame (x, y, z, intensity, label) when `emitRaw` is set. Labels: 0 scene · 2 inserted · 3 backscatter · 4 spray */
+  raw?: Float32Array;
+}
+
+interface BuildArgs {
+  buf: Float32Array;
+  colorMode: ColorMode;
+  weather: WeatherSim;
+  inserted: Box3D[];
+  sprayBoxes: Box3D[];
+  emitRaw?: boolean;
+}
+
+const C_BACKSCATTER = [0.957, 0.247, 0.369]; // #f43f5e
+const C_SPRAY = [0.753, 0.518, 0.988]; // #c084fc
+const C_INSERTED = [0, 1, 0.4]; // #00ff66
+
+export function buildCloud({ buf, colorMode, weather: w, inserted, sprayBoxes, emitRaw }: BuildArgs): CloudResult {
+  const ground = getGround(buf);
+  const alpha = extinction(w);
+  const base = Math.floor(buf.length / STRIDE);
+  const occ = makeOcclusionTester(inserted);
+  const rainWet = Math.min(1, w.rainMmH / 30);
+
+  const pos: number[] = [];
+  const col: number[] = [];
+  const raw: number[] = [];
+  const stats: CloudStats = {
+    raw: base,
+    kept: 0,
+    droppedWeather: 0,
+    droppedWetRoad: 0,
+    droppedRange: 0,
+    occluded: 0,
+    egoRemoved: 0,
+    backscatter: 0,
+    spray: 0,
+    inserted: 0,
+  };
+
+  const push = (x: number, y: number, z: number, r: number, g: number, b: number, intensity: number, label: number) => {
+    pos.push(x, z, -y);
+    col.push(r, g, b);
+    if (emitRaw) raw.push(x, y, z, intensity, label);
+  };
+
+  const colorFor = (z: number, gz: number, intensity: number, isGround: boolean): [number, number, number] => {
+    if (colorMode === 'cinema') {
+      const h = Math.max(0, Math.min(1, (z + 2.0) / 4.8));
+      return [0.02 + h * 0.08, 0.22 + h * 0.78, 1.0 - h * 0.62];
+    }
+    if (colorMode === 'physics') {
+      if (isGround) {
+        const v = 0.14 + intensity * 0.42;
+        return [v * 0.65, v * 0.9, v * 1.25];
+      }
+      const v = 0.45 + intensity * 0.55;
+      return [v * 0.55, v * 0.95, v];
+    }
+    if (colorMode === 'intensity') return hsl(0.62 - Math.min(1, intensity) * 0.55, 0.95, 0.54);
+    const h = Math.max(0, Math.min(1, (z - gz + 0.3) / 5.5));
+    return hsl(0.64 - h * 0.46, 0.92, 0.54);
+  };
+
+  // 1) Scene returns
+  for (let i = 0; i < base; i++) {
+    const x = buf[i * STRIDE];
+    const y = buf[i * STRIDE + 1];
+    const z = buf[i * STRIDE + 2];
+    let intensity = buf[i * STRIDE + 3];
+    if (isEgoPoint(x, y, z)) {
+      stats.egoRemoved++;
+      continue;
+    }
+    const d = Math.hypot(x, y, z);
+    if (d > w.maxRange) {
+      stats.droppedRange++;
+      continue;
+    }
+    const gz = ground.at(x, y);
+    const isGround = z < gz + 0.25;
+
+    if (alpha > 0) {
+      const trans = Math.exp(-2 * alpha * d);
+      intensity *= trans;
+      if (hash01(i) < (1 - trans) * 0.85) {
+        stats.droppedWeather++;
+        continue;
+      }
+    }
+    if (isGround && w.wetRoad > 0 && w.rainMmH > 0.5) {
+      // Specular reflection on a water film: grazing (far) ground returns are lost first
+      const grazing = Math.min(1, d / 25);
+      const pDrop = w.wetRoad * rainWet * 0.35 * grazing;
+      if (hash01(i + 7777) < pDrop) {
+        stats.droppedWetRoad++;
+        continue;
+      }
+      intensity *= 1 - 0.5 * w.wetRoad;
+    }
+    if (occ.occludes(x, y, z)) {
+      stats.occluded++;
+      continue;
+    }
+    const [r, g, b] = colorFor(z, gz, intensity, isGround);
+    push(x, y, z, r, g, b, intensity, 0);
+    stats.kept++;
+  }
+
+  // 2) Inserted objects (ray-cast, so only sensor-facing surfaces get points)
+  for (const box of inserted) {
+    const pts = raycastObjectPoints(box);
+    const n = pts.length / STRIDE;
+    for (let k = 0; k < n; k++) {
+      const x = pts[k * STRIDE];
+      const y = pts[k * STRIDE + 1];
+      const z = pts[k * STRIDE + 2];
+      const d = Math.hypot(x, y, z);
+      if (alpha > 0 && hash01(k * 13 + box.cx * 7) < (1 - Math.exp(-2 * alpha * d)) * 0.85) continue;
+      const c =
+        colorMode === 'cinema' || colorMode === 'physics'
+          ? C_INSERTED
+          : colorFor(z, ground.at(x, y), pts[k * STRIDE + 3], false);
+      push(x, y, z, c[0], c[1], c[2], pts[k * STRIDE + 3] * (alpha > 0 ? Math.exp(-2 * alpha * d) : 1), 2);
+      stats.inserted++;
+    }
+  }
+
+  // 3) Raindrop backscatter (near-field false returns)
+  if (w.rainMmH > 1 && w.backscatter > 0) {
+    const n = Math.floor(w.backscatter * Math.min(1500, w.rainMmH * 30));
+    const mean = 3 + w.rainMmH / 20;
+    for (let r = 0; r < n; r++) {
+      const dist = 1.2 - Math.log(1 - hash01(r + 9001) * 0.98) * mean;
+      if (dist > 25) continue;
+      const az = (hash01(r + 3001) - 0.5) * Math.PI * 2;
+      const el = (-15 + hash01(r + 5001) * 25) * (Math.PI / 180);
+      const c = colorMode === 'cinema' ? [0, 0.878, 1] : C_BACKSCATTER;
+      push(dist * Math.cos(el) * Math.cos(az), dist * Math.cos(el) * Math.sin(az), dist * Math.sin(el), c[0], c[1], c[2], 0.02 + hash01(r + 7001) * 0.06, 3);
+      stats.backscatter++;
+    }
+  }
+
+  // 4) Tire spray plumes behind vehicles on a wet road
+  if (w.spray && w.rainMmH > 5 && w.wetRoad > 0) {
+    sprayBoxes.forEach((b, bi) => {
+      if (b.class !== 'car' && b.class !== 'truck' && b.class !== 'motorbike') return;
+      if (Math.hypot(b.cx, b.cy) > 35) return;
+      const n = Math.round(w.wetRoad * Math.min(1, w.rainMmH / 50) * (b.class === 'motorbike' ? 70 : 160));
+      const gz = ground.at(b.cx, b.cy);
+      for (let k = 0; k < n; k++) {
+        const s = bi * 1000 + k * 4;
+        const back = b.dx / 2 + hash01(s) * 2.6;
+        const lat = (hash01(s + 1) - 0.5) * b.dy * (1 + back / 3);
+        const [wx, wy] = localDeltaToWorld(b.yaw, -back, lat);
+        const z = gz + 0.05 - Math.log(1 - hash01(s + 2) * 0.95) * 0.25;
+        const c = colorMode === 'cinema' ? [0.4, 0.85, 1] : C_SPRAY;
+        push(b.cx + wx, b.cy + wy, Math.min(z, gz + 1.2), c[0], c[1], c[2], 0.03 + hash01(s + 3) * 0.08, 4);
+        stats.spray++;
+      }
+    });
+  }
+
+  return {
+    positions: new Float32Array(pos),
+    colors: new Float32Array(col),
+    stats,
+    raw: emitRaw ? new Float32Array(raw) : undefined,
+  };
+}
+
+function hsl(h: number, s: number, l: number): [number, number, number] {
+  const hue2rgb = (p: number, q: number, t: number) => {
+    let tt = t;
+    if (tt < 0) tt += 1;
+    if (tt > 1) tt -= 1;
+    if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+    if (tt < 1 / 2) return q;
+    if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+    return p;
+  };
+  const hh = ((h % 1) + 1) % 1;
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  return [hue2rgb(p, q, hh + 1 / 3), hue2rgb(p, q, hh), hue2rgb(p, q, hh - 1 / 3)];
+}

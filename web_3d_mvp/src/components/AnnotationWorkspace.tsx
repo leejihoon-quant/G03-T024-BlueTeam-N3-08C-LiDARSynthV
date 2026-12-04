@@ -1,0 +1,858 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  MousePointer2,
+  BoxSelect,
+  Wand2,
+  Sparkles,
+  Trash2,
+  Copy,
+  Undo2,
+  Redo2,
+  Download,
+  Eye,
+  EyeOff,
+  Lock,
+  Unlock,
+  ArrowDownToLine,
+  Import,
+  Keyboard,
+  Eraser,
+  ArrowLeftRight,
+} from 'lucide-react';
+import { LidarViewport, type PickHit } from './LidarViewport';
+import { ProjectionView, type ProjectionAxis } from './ProjectionView';
+import type { Box3D, CameraPreset, ColorMode, SceneManifest } from '../types';
+import type { WeatherSim } from '../lib/weather';
+import {
+  OBJ_CLASSES,
+  type ObjClass,
+  autoFitCuboid,
+  bevOverlap,
+  classColor,
+  countPointsInBox,
+  getGround,
+  inEgoFootprint,
+  localDeltaToWorld,
+  matchDetections,
+  normalizeYaw,
+  overlapsEgo,
+  snapToGround,
+} from '../lib/geometry';
+import { useI18n } from '../i18n';
+import { autoLabelSceneDetailed } from '../lib/autoLabel';
+import { boxToSource, type ForwardAxis } from '../lib/pointCloudIO';
+
+interface AnnotationWorkspaceProps {
+  sceneId: string;
+  /** Forward axis of the source file (uploaded KITTI/Waymo frames are x-forward); exports convert back to it. */
+  forward?: ForwardAxis;
+  manifest: SceneManifest | null;
+  pointsBuffer: Float32Array | null;
+  weather: WeatherSim;
+  colorMode: ColorMode;
+  pointSize: number;
+  cameraPreset: CameraPreset;
+  annotations: Box3D[];
+  onChange: (boxes: Box3D[]) => void;
+  /** Minimum auto-label score (0..1); shared with "Auto-label all frames". */
+  autoThreshold: number;
+  onAutoThreshold: (v: number) => void;
+}
+
+type Tool = 'select' | 'draw';
+
+const CLASS_LABEL_VI: Record<ObjClass, string> = {
+  car: 'Ô tô',
+  truck: 'Xe tải',
+  motorbike: 'Xe máy',
+  bicycle: 'Xe đạp',
+  pedestrian: 'Người đi bộ',
+};
+
+const SOURCE_TAG: Record<string, string> = {
+  manual: 'MAN',
+  auto_fit: 'FIT',
+  auto_label: 'AUTO',
+  auto_edit: 'AUTO✎',
+  gt: 'GT',
+  e5: 'E5',
+};
+
+export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
+  sceneId,
+  forward = 'y',
+  manifest,
+  pointsBuffer,
+  weather,
+  colorMode,
+  pointSize,
+  cameraPreset,
+  annotations,
+  onChange,
+  autoThreshold,
+  onAutoThreshold,
+}) => {
+  const { t, lang } = useI18n();
+  const [tool, setTool] = useState<Tool>('draw');
+  const [activeClass, setActiveClass] = useState<ObjClass>('motorbike');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [hidden, setHidden] = useState<Set<string>>(new Set());
+  const [locked, setLocked] = useState<Set<string>>(new Set());
+  const [status, setStatus] = useState<string>('');
+  const [showKeys, setShowKeys] = useState(false);
+  // Projection views: one can be maximised over the 3D viewport; the strip height is resizable
+  const [maxView, setMaxView] = useState<ProjectionAxis | null>(null);
+  const [stripH, setStripH] = useState<number>(() => {
+    const v = Number(localStorage.getItem('lidarsynthv.projStripH'));
+    return Number.isFinite(v) && v >= 140 ? v : 208;
+  });
+  const columnRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    localStorage.setItem('lidarsynthv.projStripH', String(Math.round(stripH)));
+  }, [stripH]);
+  const startStripResize = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startH = stripH;
+    const total = columnRef.current?.getBoundingClientRect().height ?? 800;
+    const onMove = (ev: PointerEvent) => setStripH(Math.min(total * 0.75, Math.max(140, startH + (startY - ev.clientY))));
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const undoRef = useRef<Box3D[][]>([]);
+  const redoRef = useRef<Box3D[][]>([]);
+  const dragBaseRef = useRef<Box3D[] | null>(null);
+  const [, forceHistory] = useState(0);
+
+  const ground = useMemo(() => (pointsBuffer ? getGround(pointsBuffer) : null), [pointsBuffer]);
+  const selected = annotations.find((b) => b.id === selectedId) ?? null;
+  const classLabel = (c: string) => (lang === 'vi' ? (CLASS_LABEL_VI[c as ObjClass] ?? c) : c);
+
+  // Reset per-scene UI state
+  useEffect(() => {
+    setSelectedId(null);
+    setHidden(new Set());
+    setLocked(new Set());
+    undoRef.current = [];
+    redoRef.current = [];
+    setStatus('');
+  }, [sceneId]);
+
+  const nextId = useCallback(
+    (boxes: Box3D[] = annotations) => {
+      let max = 0;
+      boxes.forEach((b) => {
+        const m = /^obj_(\d+)$/.exec(b.id);
+        if (m) max = Math.max(max, Number(m[1]));
+      });
+      return `obj_${max + 1}`;
+    },
+    [annotations],
+  );
+
+  const commit = useCallback(
+    (next: Box3D[]) => {
+      undoRef.current.push(annotations);
+      if (undoRef.current.length > 100) undoRef.current.shift();
+      redoRef.current = [];
+      onChange(next);
+      forceHistory((v) => v + 1);
+    },
+    [annotations, onChange],
+  );
+
+  const updateBox = useCallback(
+    (next: Box3D, final = true) => {
+      if (locked.has(next.id)) return;
+      // an edited auto proposal is now the annotator's: re-running auto-label must not replace it
+      if (next.source === 'auto_label') next = { ...next, source: 'auto_edit' };
+      if (!dragBaseRef.current) dragBaseRef.current = annotations;
+      const list = annotations.map((b) => (b.id === next.id ? next : b));
+      onChange(list);
+      if (final) {
+        undoRef.current.push(dragBaseRef.current);
+        redoRef.current = [];
+        dragBaseRef.current = null;
+        forceHistory((v) => v + 1);
+      }
+    },
+    [annotations, locked, onChange],
+  );
+
+  const undo = useCallback(() => {
+    const prev = undoRef.current.pop();
+    if (!prev) return;
+    redoRef.current.push(annotations);
+    onChange(prev);
+    forceHistory((v) => v + 1);
+  }, [annotations, onChange]);
+
+  const redo = useCallback(() => {
+    const next = redoRef.current.pop();
+    if (!next) return;
+    undoRef.current.push(annotations);
+    onChange(next);
+    forceHistory((v) => v + 1);
+  }, [annotations, onChange]);
+
+  const deleteSelected = useCallback(() => {
+    if (!selected || locked.has(selected.id)) return;
+    commit(annotations.filter((b) => b.id !== selected.id));
+    setSelectedId(null);
+  }, [annotations, commit, locked, selected]);
+
+  const duplicateSelected = useCallback(() => {
+    if (!selected) return;
+    const [wx, wy] = localDeltaToWorld(selected.yaw, 0, selected.dy + 0.4);
+    const copy: Box3D = { ...selected, id: nextId(), cx: selected.cx + wx, cy: selected.cy + wy, source: 'manual' };
+    commit([...annotations, ground ? snapToGround(copy, ground) : copy]);
+    setSelectedId(copy.id);
+  }, [annotations, commit, ground, nextId, selected]);
+
+  const autoFitSelected = useCallback(() => {
+    if (!selected || !pointsBuffer || !ground || locked.has(selected.id)) return;
+    const r = autoFitCuboid(pointsBuffer, ground, selected.cx, selected.cy, selected.class, selected.id);
+    if (overlapsEgo(r.box, 0)) {
+      setStatus(t('Auto-fit would overlap the ego vehicle — kept the current box', 'Auto-fit sẽ đè lên xe Ego — giữ nguyên box hiện tại'));
+      return;
+    }
+    updateBox({ ...r.box, source: r.fitted ? 'auto_fit' : selected.source });
+    setStatus(
+      r.fitted
+        ? t(`Auto-fit: cluster of ${r.points} points`, `Auto-fit: cụm ${r.points} điểm`)
+        : t('Auto-fit: no cluster found — kept class prior', 'Auto-fit: không tìm thấy cụm điểm — giữ kích thước chuẩn của class'),
+    );
+  }, [ground, locked, pointsBuffer, selected, t, updateBox]);
+
+  const snapSelected = useCallback(() => {
+    if (!selected || !ground) return;
+    updateBox(snapToGround(selected, ground));
+  }, [ground, selected, updateBox]);
+
+  const nudge = useCallback(
+    (dl: number, dlat: number, dz: number, dyaw: number) => {
+      if (!selected || locked.has(selected.id)) return;
+      const [wx, wy] = localDeltaToWorld(selected.yaw, dl, dlat);
+      const r = (v: number) => Number(v.toFixed(3));
+      updateBox({
+        ...selected,
+        cx: r(selected.cx + wx),
+        cy: r(selected.cy + wy),
+        cz: r(selected.cz + dz),
+        yaw: r(normalizeYaw(selected.yaw + dyaw)),
+      });
+    },
+    [locked, selected, updateBox],
+  );
+
+  const flipHeading = useCallback(() => {
+    if (!selected || locked.has(selected.id)) return;
+    updateBox({ ...selected, yaw: Number(normalizeYaw(selected.yaw + Math.PI).toFixed(4)) });
+  }, [locked, selected, updateBox]);
+
+  const setClass = useCallback(
+    (c: ObjClass) => {
+      setActiveClass(c);
+      if (selected && !locked.has(selected.id) && selected.class !== c) updateBox({ ...selected, class: c });
+    },
+    [locked, selected, updateBox],
+  );
+
+  const runAutoLabel = useCallback(() => {
+    if (!pointsBuffer || !ground) return;
+    const { boxes: props, stats } = autoLabelSceneDetailed(pointsBuffer, { scoreThreshold: autoThreshold });
+    // re-running replaces the untouched proposals of the previous run (so changing the
+    // threshold is idempotent); manual, edited and locked boxes are kept
+    const base = annotations.filter((b) => b.source !== 'auto_label' || locked.has(b.id));
+    let list = [...base];
+    let added = 0;
+    for (const p of props) {
+      if (list.some((b) => bevOverlap(b, p, 0))) continue;
+      list = [...list, { ...p, id: nextId(list) }];
+      added++;
+    }
+    commit(list);
+    const thr = autoThreshold.toFixed(2);
+    setStatus(
+      t(
+        `Auto-label (score ≥ ${thr}): ${added} proposals · ${stats.belowThreshold} below threshold hidden · ${props.length - added} overlapped existing · ${Math.round(stats.ms)} ms — review before export`,
+        `Auto-label (score ≥ ${thr}): ${added} đề xuất · ${stats.belowThreshold} dưới ngưỡng bị ẩn · ${props.length - added} trùng box đã có · ${Math.round(stats.ms)} ms — hãy kiểm tra lại trước khi xuất`,
+      ),
+    );
+  }, [annotations, autoThreshold, commit, ground, locked, nextId, pointsBuffer, t]);
+
+  const importBoxes = useCallback(
+    (src: 'gt' | 'e5') => {
+      if (!manifest) return;
+      const from = src === 'gt' ? manifest.gt_boxes : manifest.pred_e5;
+      let list = [...annotations];
+      let added = 0;
+      for (const b of from) {
+        if (overlapsEgo(b, 0) || list.some((a) => bevOverlap(a, b, -0.1))) continue;
+        list = [...list, { ...b, id: nextId(list), source: src }];
+        added++;
+      }
+      commit(list);
+      setStatus(t(`Imported ${added} boxes from ${src.toUpperCase()}`, `Đã nhập ${added} box từ ${src.toUpperCase()}`));
+    },
+    [annotations, commit, manifest, nextId, t],
+  );
+
+  const clearAll = useCallback(() => {
+    if (!annotations.length) return;
+    if (!window.confirm(t('Delete all cuboids in this scene?', 'Xoá toàn bộ cuboid trong scene này?'))) return;
+    commit([]);
+    setSelectedId(null);
+  }, [annotations.length, commit, t]);
+
+  const handlePick = useCallback(
+    (hit: PickHit) => {
+      if (hit.kind === 'box') {
+        setSelectedId(hit.id);
+        return;
+      }
+      if (tool === 'select') {
+        setSelectedId(null);
+        return;
+      }
+      if (!pointsBuffer || !ground) return;
+      if (inEgoFootprint(hit.x, hit.y)) {
+        setStatus(t('That is the ego vehicle — it is never labelled', 'Đây là xe Ego — không gán box cho xe Ego'));
+        return;
+      }
+      const id = nextId();
+      const r = autoFitCuboid(pointsBuffer, ground, hit.x, hit.y, activeClass, id);
+      if (overlapsEgo(r.box, 0)) {
+        setStatus(t('That is the ego vehicle — it is never labelled', 'Đây là xe Ego — không gán box cho xe Ego'));
+        return;
+      }
+      commit([...annotations, { ...r.box, source: r.fitted ? 'auto_fit' : 'manual' }]);
+      setSelectedId(id);
+      setStatus(
+        r.fitted
+          ? t(`New ${activeClass} fitted to ${r.points} points`, `Đã tạo ${classLabel(activeClass)} khớp với ${r.points} điểm`)
+          : t(`New ${activeClass} placed with class prior size`, `Đã đặt ${classLabel(activeClass)} với kích thước chuẩn của class`),
+      );
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeClass, annotations, commit, ground, nextId, pointsBuffer, t, tool],
+  );
+
+  const exportJson = useCallback(() => {
+    const payload = {
+      format: 'LiDARSynthV-cuboid-v1',
+      scene_id: sceneId,
+      sample_token: manifest?.metadata.sample_token,
+      forward_axis: forward,
+      coordinate_system:
+        forward === 'x'
+          ? 'Source LiDAR frame: x forward, y left, z up · metres · yaw in radians (CCW from +x)'
+          : 'nuScenes LIDAR_TOP: x right, y forward, z up · metres · yaw in radians (CCW from +x)',
+      weather: weather,
+      objects: annotations.map((b) => {
+        const s = boxToSource(b, forward);
+        return {
+          id: s.id,
+          label: s.class,
+          position: { x: s.cx, y: s.cy, z: s.cz },
+          dimensions: { length: s.dx, width: s.dy, height: s.dz },
+          yaw: s.yaw,
+          points_inside: pointsBuffer ? countPointsInBox(pointsBuffer, b) : null,
+          source: b.source ?? 'manual',
+          score: b.score ?? null,
+        };
+      }),
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${sceneId}_cuboids.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }, [annotations, forward, manifest, pointsBuffer, sceneId, weather]);
+
+  // Keyboard shortcuts (CVAT-like)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      const ctrl = e.ctrlKey || e.metaKey;
+      const step = e.shiftKey ? 0.5 : 0.1;
+      const rot = ((e.shiftKey ? 10 : 2) * Math.PI) / 180;
+      const k = e.key;
+      if (ctrl && (k === 'z' || k === 'Z')) {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+      } else if (ctrl && (k === 'y' || k === 'Y')) {
+        e.preventDefault();
+        redo();
+      } else if (ctrl && (k === 'd' || k === 'D')) {
+        e.preventDefault();
+        duplicateSelected();
+      } else if (ctrl) {
+        return;
+      } else if (k === 'n' || k === 'N') setTool('draw');
+      else if (k === 'v' || k === 'V') setTool('select');
+      else if (k === 'Escape') {
+        if (maxView) {
+          setMaxView(null);
+        } else {
+          setSelectedId(null);
+          setTool('select');
+        }
+      } else if (k === 'Delete' || k === 'Backspace') deleteSelected();
+      else if (k === 'f' || k === 'F') autoFitSelected();
+      else if (k === 'g' || k === 'G') snapSelected();
+      else if (k === 'r' || k === 'R') flipHeading();
+      else if (k === 'h' || k === 'H') {
+        if (selectedId)
+          setHidden((s) => {
+            const n = new Set(s);
+            if (n.has(selectedId)) n.delete(selectedId);
+            else n.add(selectedId);
+            return n;
+          });
+      } else if (k >= '1' && k <= '5') setClass(OBJ_CLASSES[Number(k) - 1]);
+      else if (k === 'q' || k === 'Q') nudge(0, 0, 0, rot);
+      else if (k === 'e' || k === 'E') nudge(0, 0, 0, -rot);
+      else if (k === 'ArrowUp') nudge(step, 0, 0, 0);
+      else if (k === 'ArrowDown') nudge(-step, 0, 0, 0);
+      else if (k === 'ArrowLeft') nudge(0, step, 0, 0);
+      else if (k === 'ArrowRight') nudge(0, -step, 0, 0);
+      else if (k === 'PageUp') nudge(0, 0, step / 2, 0);
+      else if (k === 'PageDown') nudge(0, 0, -step / 2, 0);
+      else if (k === 'Tab') {
+        if (!annotations.length) return;
+        const i = annotations.findIndex((b) => b.id === selectedId);
+        const j = e.shiftKey ? (i - 1 + annotations.length) % annotations.length : (i + 1) % annotations.length;
+        setSelectedId(annotations[j].id);
+      } else return;
+      e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [annotations, autoFitSelected, deleteSelected, duplicateSelected, flipHeading, maxView, nudge, redo, selectedId, setClass, snapSelected, undo]);
+
+  const pointCounts = useMemo(() => {
+    const m = new Map<string, number>();
+    if (pointsBuffer) annotations.forEach((b) => m.set(b.id, countPointsInBox(pointsBuffer, b)));
+    return m;
+  }, [annotations, pointsBuffer]);
+
+  const evalVsGt = useMemo(() => {
+    if (!manifest || !annotations.length || !manifest.gt_boxes.length) return null;
+    const m = matchDetections(annotations, manifest.gt_boxes);
+    const p = m.tp.length / Math.max(1, annotations.length);
+    const r = m.tp.length / Math.max(1, manifest.gt_boxes.length);
+    return { tp: m.tp.length, fp: m.fp.length, fn: m.fn.length, p, r };
+  }, [annotations, manifest]);
+
+  const focus = selected ? { key: selected.id, x: selected.cx, y: selected.cy, z: selected.cz } : null;
+
+  const projViews: [ProjectionAxis, string][] = [
+    ['top', t('Top (BEV)', 'Nhìn từ trên (BEV)')],
+    ['side', t('Side', 'Nhìn ngang')],
+    ['front', t('Front', 'Nhìn trước')],
+  ];
+  const projLabels = {
+    zoomIn: t('Zoom in', 'Phóng to'),
+    zoomOut: t('Zoom out', 'Thu nhỏ'),
+    fit: t('Fit to object (double-click)', 'Vừa khung object (double-click)'),
+    whole: t('Show the whole map', 'Xem toàn bộ map'),
+    maximize: t('Enlarge this view', 'Phóng to khung này'),
+    restore: t('Restore (Esc)', 'Thu nhỏ lại (Esc)'),
+    help: t(
+      'Wheel: zoom at cursor · drag empty space / middle button: pan · double-click: fit · Esc: restore',
+      'Lăn chuột: zoom tại con trỏ · kéo nền / nút giữa: di chuyển · double-click: vừa khung · Esc: thu nhỏ',
+    ),
+  };
+
+  const toolBtn = (active: boolean) =>
+    `px-2 py-1 rounded-sm text-[11px] font-mono-tech flex items-center gap-1.5 border cursor-pointer ${
+      active ? 'bg-[#00E0FF]/15 border-[#00E0FF] text-[#00E0FF]' : 'bg-[#121619] border-[#343a3f] text-[#a2a9b0] hover:text-white'
+    }`;
+  const actBtn =
+    'px-2 py-1 rounded-sm text-[11px] font-mono-tech flex items-center gap-1.5 border border-[#343a3f] bg-[#121619] text-slate-200 hover:bg-[#1a2228] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer';
+
+  return (
+    <div className="flex-1 flex flex-col min-h-0 bg-[#121619]">
+      {/* Toolbar */}
+      <div className="shrink-0 px-2 py-1.5 border-b border-[#343a3f] flex flex-wrap items-center gap-1.5">
+        <button className={toolBtn(tool === 'select')} onClick={() => setTool('select')} title="V">
+          <MousePointer2 className="w-3.5 h-3.5" /> {t('Select', 'Chọn')}
+        </button>
+        <button className={toolBtn(tool === 'draw')} onClick={() => setTool('draw')} title="N">
+          <BoxSelect className="w-3.5 h-3.5" /> {t('Draw cuboid', 'Vẽ cuboid')}
+        </button>
+        <span className="h-5 w-px bg-[#343a3f] mx-0.5" />
+        {OBJ_CLASSES.map((c, i) => (
+          <button
+            key={c}
+            onClick={() => setClass(c)}
+            title={`${i + 1}`}
+            className={`px-2 py-1 rounded-sm text-[11px] font-mono-tech flex items-center gap-1.5 border cursor-pointer ${
+              activeClass === c ? 'bg-[#21272a] border-white/60 text-white' : 'bg-[#121619] border-[#343a3f] text-[#a2a9b0] hover:text-white'
+            }`}
+          >
+            <span className="w-2 h-2 rounded-xs" style={{ background: classColor(c) }} />
+            {classLabel(c)}
+            <span className="text-[9px] text-[#697077]">{i + 1}</span>
+          </button>
+        ))}
+        <span className="h-5 w-px bg-[#343a3f] mx-0.5" />
+        <button className={actBtn} onClick={runAutoLabel} disabled={!pointsBuffer}>
+          <Sparkles className="w-3.5 h-3.5 text-[#00FF66]" /> {t('Auto-label scene', 'Auto-label cả scene')}
+        </button>
+        <label
+          className="flex items-center gap-1.5 px-2 py-1 rounded-sm border border-[#343a3f] bg-[#121619] text-[11px] font-mono-tech text-[#a2a9b0]"
+          title={t(
+            'Minimum auto-label score (class-size likelihood × point evidence). Higher = fewer, surer boxes; re-run Auto-label to apply.',
+            'Score tối thiểu của auto-label (độ khớp kích thước class × số điểm). Cao hơn = ít box hơn nhưng chắc hơn; bấm Auto-label lại để áp dụng.',
+          )}
+        >
+          {t('Score ≥', 'Score ≥')}
+          <input
+            type="range"
+            min={0}
+            max={0.5}
+            step={0.05}
+            value={autoThreshold}
+            onChange={(e) => onAutoThreshold(Number(e.target.value))}
+            className="w-24 accent-[#00FF66]"
+          />
+          <span className="text-white w-8 text-right">{autoThreshold.toFixed(2)}</span>
+        </label>
+        <button className={actBtn} onClick={autoFitSelected} disabled={!selected} title="F">
+          <Wand2 className="w-3.5 h-3.5 text-[#00E0FF]" /> {t('Auto-fit', 'Auto-fit')}
+        </button>
+        {!!manifest?.gt_boxes.length && (
+          <button className={actBtn} onClick={() => importBoxes('gt')}>
+            <Import className="w-3.5 h-3.5" /> GT
+          </button>
+        )}
+        {!!manifest?.pred_e5.length && (
+          <button className={actBtn} onClick={() => importBoxes('e5')}>
+            <Import className="w-3.5 h-3.5" /> E5_v2
+          </button>
+        )}
+        <span className="h-5 w-px bg-[#343a3f] mx-0.5" />
+        <button className={actBtn} onClick={undo} disabled={!undoRef.current.length} title="Ctrl+Z">
+          <Undo2 className="w-3.5 h-3.5" />
+        </button>
+        <button className={actBtn} onClick={redo} disabled={!redoRef.current.length} title="Ctrl+Y">
+          <Redo2 className="w-3.5 h-3.5" />
+        </button>
+        <button className={actBtn} onClick={clearAll} disabled={!annotations.length}>
+          <Eraser className="w-3.5 h-3.5 text-red-400" />
+        </button>
+        <button className={actBtn} onClick={() => setShowKeys((v) => !v)}>
+          <Keyboard className="w-3.5 h-3.5" />
+        </button>
+        <div className="flex-1" />
+        <button
+          onClick={exportJson}
+          disabled={!annotations.length}
+          className="px-2.5 py-1 rounded-sm bg-[#00E0FF] hover:bg-[#38e8ff] text-black font-semibold text-[11px] flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
+        >
+          <Download className="w-3.5 h-3.5" /> {t('Export cuboids', 'Xuất cuboid')} ({annotations.length})
+        </button>
+      </div>
+
+      <div className="flex-1 flex min-h-0">
+        {/* Viewport + projections */}
+        <div ref={columnRef} className="flex-1 flex flex-col min-w-0">
+          <div className="flex-1 relative min-h-0 bg-black">
+            <LidarViewport
+              pointsBuffer={pointsBuffer}
+              gtBoxes={manifest?.gt_boxes ?? []}
+              predE0={[]}
+              predE5={[]}
+              extraBoxes={[]}
+              colorMode={colorMode}
+              detectorView="annotate"
+              cameraPreset={cameraPreset === 'orbit' || cameraPreset === 'flythrough' ? 'ego3d' : cameraPreset}
+              pointSize={pointSize}
+              weather={weather}
+              annotations={annotations}
+              selectedId={selectedId}
+              hiddenIds={hidden}
+              onPick={handlePick}
+              focus={focus}
+              cursor={tool === 'draw' ? 'crosshair' : 'grab'}
+            />
+            <div className="absolute top-2 left-2 z-10 bg-[#21272a]/92 backdrop-blur-md border border-[#343a3f] rounded-sm px-2.5 py-1.5 text-[11px] font-mono-tech text-slate-200 pointer-events-none max-w-md">
+              {tool === 'draw'
+                ? t(
+                    `Click on an object (or empty road) to place a ${activeClass} cuboid — it auto-fits to the nearest point cluster.`,
+                    `Click vào object (hoặc mặt đường trống) để đặt cuboid ${classLabel(activeClass)} — box tự khớp với cụm điểm gần nhất.`,
+                  )
+                : t('Click a cuboid to select it. Drag to orbit, scroll to zoom.', 'Click vào cuboid để chọn. Kéo để xoay, cuộn để zoom.')}
+            </div>
+            {status && (
+              <div className="absolute bottom-2 left-2 z-10 bg-black/80 border border-[#00FF66]/40 rounded-sm px-2.5 py-1 text-[11px] font-mono-tech text-[#00FF66] pointer-events-none">
+                {status}
+              </div>
+            )}
+            {showKeys && (
+              <div className="absolute top-12 left-2 z-10 bg-[#121619]/95 border border-[#343a3f] rounded-sm p-3 text-[11px] font-mono-tech text-slate-300 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+                {[
+                  ['N / V', t('Draw / Select tool', 'Công cụ vẽ / chọn')],
+                  ['1–5', t('Set class', 'Đổi class')],
+                  ['F', 'Auto-fit'],
+                  ['G', t('Snap to ground', 'Đặt sát mặt đất')],
+                  ['↑ ↓ ← →', t('Move 0.1 m (Shift 0.5 m)', 'Di chuyển 0.1 m (Shift 0.5 m)')],
+                  ['PgUp / PgDn', t('Move up / down', 'Lên / xuống')],
+                  ['Q / E', t('Rotate yaw 2° (Shift 10°)', 'Xoay yaw 2° (Shift 10°)')],
+                  ['R', t('Flip heading 180°', 'Đảo hướng 180°')],
+                  ['Tab', t('Next object', 'Object tiếp theo')],
+                  ['H', t('Hide / show', 'Ẩn / hiện')],
+                  ['Del', t('Delete', 'Xoá')],
+                  ['Ctrl+D', t('Duplicate', 'Nhân bản')],
+                  ['Ctrl+Z / Y', 'Undo / Redo'],
+                  ['Esc', t('Deselect / restore view', 'Bỏ chọn / thu nhỏ khung chiếu')],
+                  [t('Wheel · drag', 'Lăn · kéo'), t('Zoom · pan in Top/Side/Front', 'Zoom · di chuyển trong khung Top/Side/Front')],
+                ].map(([k, d]) => (
+                  <React.Fragment key={k}>
+                    <span className="text-[#00E0FF]">{k}</span>
+                    <span>{d}</span>
+                  </React.Fragment>
+                ))}
+              </div>
+            )}
+            {maxView && (
+              <div className="absolute inset-0 z-20 p-1 bg-[#121619]">
+                <ProjectionView
+                  axis={maxView}
+                  title={projViews.find(([a]) => a === maxView)![1]}
+                  hint={t('Select a cuboid to edit it here', 'Chọn một cuboid để chỉnh tại đây')}
+                  pointsBuffer={pointsBuffer}
+                  box={selected}
+                  locked={selected ? locked.has(selected.id) : false}
+                  onChange={updateBox}
+                  maximized
+                  onToggleMaximize={() => setMaxView(null)}
+                  labels={projLabels}
+                />
+              </div>
+            )}
+          </div>
+          {/* Drag handle to resize the projection strip */}
+          <div
+            onPointerDown={startStripResize}
+            onDoubleClick={() => setStripH(208)}
+            className="h-1.5 shrink-0 bg-[#121619] border-t border-[#343a3f] cursor-row-resize hover:bg-[#00E0FF]/40 transition-colors"
+            title={t('Drag to resize · double-click to reset', 'Kéo để đổi chiều cao · double-click để về mặc định')}
+          />
+          <div className="shrink-0 flex gap-1 p-1 bg-[#121619]" style={{ height: stripH }}>
+            {projViews.map(([axis, title]) =>
+              maxView === axis ? (
+                <div
+                  key={axis}
+                  className="flex-1 min-w-0 border border-dashed border-[#00E0FF]/40 rounded-sm flex items-center justify-center text-[10px] font-mono-tech text-[#00E0FF]/80 text-center px-2 cursor-pointer"
+                  onClick={() => setMaxView(null)}
+                >
+                  {title} · {t('enlarged above — click or Esc to restore', 'đang phóng to phía trên — click hoặc Esc để thu nhỏ')}
+                </div>
+              ) : (
+                <ProjectionView
+                  key={axis}
+                  axis={axis}
+                  title={title}
+                  hint={t('Select a cuboid to edit it here', 'Chọn một cuboid để chỉnh tại đây')}
+                  pointsBuffer={pointsBuffer}
+                  box={selected}
+                  locked={selected ? locked.has(selected.id) : false}
+                  onChange={updateBox}
+                  onToggleMaximize={() => setMaxView(axis)}
+                  labels={projLabels}
+                />
+              ),
+            )}
+          </div>
+        </div>
+
+        {/* Right objects / attributes panel */}
+        <aside className="w-72 shrink-0 border-l border-[#343a3f] flex flex-col min-h-0">
+          <div className="h-8 px-2.5 border-b border-[#343a3f] flex items-center justify-between text-[10px] font-mono-tech uppercase tracking-wider text-[#a2a9b0]">
+            <span>
+              {t('Objects', 'Object')} ({annotations.length})
+            </span>
+          </div>
+          <div className="flex-1 min-h-0 overflow-y-auto">
+            {annotations.length === 0 && (
+              <div className="p-3 text-[11px] text-[#697077] leading-relaxed">
+                {t(
+                  'No cuboids yet. Use Draw cuboid (N), Auto-label scene, or import GT / E5_v2 as pre-annotations.',
+                  'Chưa có cuboid. Dùng Vẽ cuboid (N), Auto-label cả scene, hoặc nhập GT / E5_v2 làm pre-annotation.',
+                )}
+              </div>
+            )}
+            {annotations.map((b) => {
+              const isSel = b.id === selectedId;
+              const isHidden = hidden.has(b.id);
+              const isLocked = locked.has(b.id);
+              const toggle = (set: React.Dispatch<React.SetStateAction<Set<string>>>) => (e: React.MouseEvent) => {
+                e.stopPropagation();
+                set((s) => {
+                  const n = new Set(s);
+                  if (n.has(b.id)) n.delete(b.id);
+                  else n.add(b.id);
+                  return n;
+                });
+              };
+              return (
+                <div
+                  key={b.id}
+                  onClick={() => setSelectedId(b.id)}
+                  className={`px-2.5 py-1.5 border-b border-[#343a3f]/60 flex items-center gap-2 cursor-pointer text-[11px] font-mono-tech ${
+                    isSel ? 'bg-[#21272a] text-white' : 'text-[#a2a9b0] hover:bg-[#171c20]'
+                  }`}
+                >
+                  <span className="w-2 h-2 rounded-xs shrink-0" style={{ background: classColor(b.class) }} />
+                  <span className="truncate flex-1">
+                    {b.id} · {classLabel(b.class)}
+                  </span>
+                  <span className="text-[9px] px-1 rounded-xs bg-black/40 border border-[#343a3f]">
+                    {SOURCE_TAG[b.source ?? 'manual'] ?? 'MAN'}
+                    {b.source === 'auto_label' && b.score != null ? ` ${b.score.toFixed(2)}` : ''}
+                  </span>
+                  <span className="text-[10px] w-9 text-right">{pointCounts.get(b.id) ?? 0}p</span>
+                  <button onClick={toggle(setHidden)} className="hover:text-white cursor-pointer">
+                    {isHidden ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                  </button>
+                  <button onClick={toggle(setLocked)} className="hover:text-white cursor-pointer">
+                    {isLocked ? <Lock className="w-3 h-3 text-amber-300" /> : <Unlock className="w-3 h-3" />}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Attributes */}
+          {selected && (
+            <div className="shrink-0 border-t border-[#343a3f] p-2.5 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-mono-tech uppercase tracking-wider text-[#a2a9b0]">
+                  {t('Attributes', 'Thuộc tính')} · {selected.id}
+                </span>
+                <span className="text-[10px] font-mono-tech text-[#00E0FF]">
+                  {pointCounts.get(selected.id) ?? 0} {t('pts inside', 'điểm bên trong')}
+                </span>
+              </div>
+              <select
+                value={selected.class}
+                onChange={(e) => setClass(e.target.value as ObjClass)}
+                className="w-full bg-[#121619] border border-[#343a3f] rounded-sm text-[11px] font-mono-tech text-white px-2 py-1"
+              >
+                {OBJ_CLASSES.map((c) => (
+                  <option key={c} value={c}>
+                    {classLabel(c)}
+                  </option>
+                ))}
+              </select>
+              <div className="grid grid-cols-3 gap-1">
+                {(
+                  [
+                    ['cx', 'x'],
+                    ['cy', 'y'],
+                    ['cz', 'z'],
+                    ['dx', t('L', 'Dài')],
+                    ['dy', t('W', 'Rộng')],
+                    ['dz', t('H', 'Cao')],
+                  ] as [keyof Box3D, string][]
+                ).map(([key, label]) => (
+                  <NumberField
+                    key={`${selected.id}-${key}`}
+                    label={label}
+                    value={selected[key] as number}
+                    step={0.05}
+                    disabled={locked.has(selected.id)}
+                    onCommit={(v) => updateBox({ ...selected, [key]: key.startsWith('d') ? Math.max(0.1, v) : v })}
+                  />
+                ))}
+                <NumberField
+                  key={`${selected.id}-yaw`}
+                  label="yaw°"
+                  value={Number(((selected.yaw * 180) / Math.PI).toFixed(1))}
+                  step={1}
+                  disabled={locked.has(selected.id)}
+                  onCommit={(v) => updateBox({ ...selected, yaw: Number(normalizeYaw((v * Math.PI) / 180).toFixed(4)) })}
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-1">
+                <button className={actBtn} onClick={flipHeading} title="R" disabled={locked.has(selected.id)}>
+                  <ArrowLeftRight className="w-3 h-3" /> {t('Flip heading', 'Đảo hướng')}
+                </button>
+                <button className={actBtn} onClick={snapSelected} title="G">
+                  <ArrowDownToLine className="w-3 h-3" /> {t('Ground', 'Mặt đất')}
+                </button>
+                <button className={actBtn} onClick={duplicateSelected} title="Ctrl+D">
+                  <Copy className="w-3 h-3" /> {t('Copy', 'Nhân bản')}
+                </button>
+                <button className={`${actBtn} text-red-300`} onClick={deleteSelected} title="Del">
+                  <Trash2 className="w-3 h-3" /> {t('Delete', 'Xoá')}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Agreement with GT */}
+          {evalVsGt && (
+            <div className="shrink-0 border-t border-[#343a3f] p-2.5 text-[11px] font-mono-tech space-y-1">
+              <div className="text-[10px] uppercase tracking-wider text-[#a2a9b0]">
+                {t('Agreement with nuScenes GT (2 m)', 'Mức khớp với GT nuScenes (2 m)')}
+              </div>
+              <div className="text-slate-200">
+                TP <span className="text-[#00FF66]">{evalVsGt.tp}</span> · FP{' '}
+                <span className="text-orange-400">{evalVsGt.fp}</span> · FN <span className="text-red-400">{evalVsGt.fn}</span>
+              </div>
+              <div className="text-[#a2a9b0]">
+                Precision {(evalVsGt.p * 100).toFixed(0)}% · Recall {(evalVsGt.r * 100).toFixed(0)}%
+              </div>
+            </div>
+          )}
+        </aside>
+      </div>
+    </div>
+  );
+};
+
+const NumberField: React.FC<{
+  label: string;
+  value: number;
+  step: number;
+  disabled?: boolean;
+  onCommit: (v: number) => void;
+}> = ({ label, value, step, disabled, onCommit }) => {
+  const [text, setText] = useState(String(value));
+  useEffect(() => setText(String(value)), [value]);
+  const commit = () => {
+    const v = Number(text);
+    if (Number.isFinite(v) && v !== value) onCommit(v);
+    else setText(String(value));
+  };
+  return (
+    <label className="flex flex-col gap-0.5">
+      <span className="text-[9px] font-mono-tech uppercase text-[#697077]">{label}</span>
+      <input
+        type="number"
+        step={step}
+        value={text}
+        disabled={disabled}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+        }}
+        className="w-full bg-[#121619] border border-[#343a3f] rounded-sm text-[11px] font-mono-tech text-white px-1.5 py-0.5 disabled:opacity-50"
+      />
+    </label>
+  );
+};
