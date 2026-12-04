@@ -1,16 +1,12 @@
 import React, { useRef } from 'react';
 import { Upload, FolderUp, Sparkles, PackageOpen, X, FileJson } from 'lucide-react';
-import type { BinLayout, ForwardAxis, UploadedFrame } from '../lib/pointCloudIO';
+import type { UploadedFrame } from '../lib/pointCloudIO';
 import { useI18n } from '../i18n';
 
 interface DatasetPanelProps {
   frames: UploadedFrame[];
   activeId: string | null;
   labelCounts: Record<string, number>;
-  forward: ForwardAxis;
-  onForward: (f: ForwardAxis) => void;
-  binLayout: BinLayout;
-  onBinLayout: (l: BinLayout) => void;
   onFiles: (files: File[]) => void;
   onImportLabels: (files: File[]) => void;
   onSelect: (id: string) => void;
@@ -21,16 +17,12 @@ interface DatasetPanelProps {
   message: string;
 }
 
-const ACCEPT = '.bin,.pcd,.ply,.xyz,.txt,.csv,.json';
+export const ACCEPT = '.bin,.pcd,.ply,.xyz,.txt,.csv,.json';
 
 export const DatasetPanel: React.FC<DatasetPanelProps> = ({
   frames,
   activeId,
   labelCounts,
-  forward,
-  onForward,
-  binLayout,
-  onBinLayout,
   onFiles,
   onImportLabels,
   onSelect,
@@ -51,10 +43,6 @@ export const DatasetPanel: React.FC<DatasetPanelProps> = ({
     if (list.length) cb(list);
   };
 
-  const seg = (active: boolean) =>
-    `py-1 px-1.5 rounded-sm text-[10px] font-mono-tech border cursor-pointer ${
-      active ? 'bg-[#00E0FF]/15 border-[#00E0FF] text-[#00E0FF]' : 'bg-[#121619] border-[#343a3f] text-[#a2a9b0] hover:text-white'
-    }`;
   const btn =
     'py-1.5 px-2 rounded-sm text-[11px] font-mono-tech border border-[#343a3f] bg-[#121619] text-slate-200 hover:bg-[#1a2228] flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed';
   const totalLabels = frames.reduce((a, f) => a + (labelCounts[f.id] ?? 0), 0);
@@ -89,37 +77,6 @@ export const DatasetPanel: React.FC<DatasetPanelProps> = ({
           <FolderUp className="w-3.5 h-3.5 text-[#00E0FF]" /> {t('Folder', 'Thư mục')}
         </button>
       </div>
-      <p className="text-[10px] text-[#697077] leading-relaxed">
-        .bin (KITTI / nuScenes) · .pcd · .ply · .xyz/.txt/.csv ·{' '}
-        {t('+ optional label .json with the same name. Or drag & drop onto the viewport.', '+ file label .json cùng tên (tuỳ chọn). Hoặc kéo-thả vào viewport.')}
-      </p>
-
-      <div className="space-y-1">
-        <div className="text-[10px] font-mono-tech text-[#a2a9b0]">{t('Forward axis of the files', 'Trục phía trước của file')}</div>
-        <div className="grid grid-cols-2 gap-1">
-          <button className={seg(forward === 'y')} onClick={() => onForward('y')}>
-            y · nuScenes
-          </button>
-          <button className={seg(forward === 'x')} onClick={() => onForward('x')}>
-            x · KITTI / Waymo
-          </button>
-        </div>
-        <div className="text-[10px] font-mono-tech text-[#a2a9b0] pt-0.5">.bin layout</div>
-        <div className="grid grid-cols-3 gap-1">
-          {(
-            [
-              ['auto', t('auto', 'tự động')],
-              ['kitti4', 'float×4'],
-              ['nuscenes5', 'float×5'],
-            ] as [BinLayout, string][]
-          ).map(([k, l]) => (
-            <button key={k} className={seg(binLayout === k)} onClick={() => onBinLayout(k)}>
-              {l}
-            </button>
-          ))}
-        </div>
-      </div>
-
       {frames.length > 0 && (
         <div className="max-h-44 overflow-y-auto space-y-1 pr-0.5">
           {frames.map((f, i) => {

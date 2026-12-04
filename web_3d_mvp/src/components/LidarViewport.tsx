@@ -10,7 +10,10 @@ export interface CameraSyncState {
   target: [number, number, number];
 }
 
-export type PickHit = { kind: 'box'; id: string } | { kind: 'ground'; x: number; y: number };
+/** `double` = second click of a double-click (same spot, within DOUBLE_CLICK_MS). */
+export type PickHit = { kind: 'box'; id: string; double: boolean } | { kind: 'ground'; x: number; y: number; double: boolean };
+
+const DOUBLE_CLICK_MS = 350;
 
 interface LidarViewportProps {
   pointsBuffer: Float32Array | null;
@@ -230,6 +233,7 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
     // Click picking (ignored when the pointer moved = orbit drag)
     const raycaster = new THREE.Raycaster();
     let downXY: [number, number] | null = null;
+    let lastClick: { t: number; x: number; y: number } | null = null;
     const onDown = (e: PointerEvent) => {
       downXY = [e.clientX, e.clientY];
     };
@@ -238,6 +242,11 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
       const moved = Math.hypot(e.clientX - downXY[0], e.clientY - downXY[1]);
       downXY = null;
       if (moved > 5) return;
+      const now = performance.now();
+      const double =
+        !!lastClick && now - lastClick.t < DOUBLE_CLICK_MS && Math.hypot(e.clientX - lastClick.x, e.clientY - lastClick.y) < 6;
+      // a completed double-click must not chain into a third click
+      lastClick = double ? null : { t: now, x: e.clientX, y: e.clientY };
       const rect = renderer.domElement.getBoundingClientRect();
       const ndc = new THREE.Vector2(
         ((e.clientX - rect.left) / rect.width) * 2 - 1,
@@ -247,7 +256,7 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
       const hits = raycaster.intersectObjects(boxesGroup.children, true);
       const boxHit = hits.find((h) => h.object.userData.pickId);
       if (boxHit) {
-        onPickRef.current({ kind: 'box', id: boxHit.object.userData.pickId as string });
+        onPickRef.current({ kind: 'box', id: boxHit.object.userData.pickId as string, double });
         return;
       }
       // Intersect the (locally estimated) ground surface: refine the plane height twice
@@ -262,7 +271,7 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
         if (!ground) break;
         h = ground.at(p.x, -p.z);
       }
-      if (hit) onPickRef.current({ kind: 'ground', x: hit.x, y: -hit.z });
+      if (hit) onPickRef.current({ kind: 'ground', x: hit.x, y: -hit.z, double });
     };
     renderer.domElement.addEventListener('pointerdown', onDown);
     renderer.domElement.addEventListener('pointerup', onUp);

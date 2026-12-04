@@ -11,6 +11,10 @@ export interface Box3D {
   source?: string;
   score?: number;
   false_positive?: boolean;
+  /** Track mode: same id on every frame the object spans (CVAT-style track). Absent = single-frame shape. */
+  track_id?: string;
+  /** Track mode: true where the annotator placed / edited the box, false where it is interpolated. */
+  keyframe?: boolean;
 }
 
 export interface WeatherParams {

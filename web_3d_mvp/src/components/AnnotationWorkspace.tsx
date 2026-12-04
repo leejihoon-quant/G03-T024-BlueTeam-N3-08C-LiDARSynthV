@@ -54,12 +54,20 @@ interface AnnotationWorkspaceProps {
   cameraPreset: CameraPreset;
   annotations: Box3D[];
   onChange: (boxes: Box3D[]) => void;
+  /** Allocates a dataset-wide `track_N` id for a new Track cuboid. */
+  newTrackId: () => string;
   /** Minimum auto-label score (0..1); shared with "Auto-label all frames". */
   autoThreshold: number;
   onAutoThreshold: (v: number) => void;
 }
 
+/** Height of the Top / Side / Front projection strip (px). */
+const STRIP_KEY = 'lidarsynthv.projStripH.v2';
+const STRIP_DEFAULT_H = 150;
+const STRIP_MIN_H = 100;
+
 type Tool = 'select' | 'draw';
+type DrawMode = 'shape' | 'track';
 
 const CLASS_LABEL_VI: Record<ObjClass, string> = {
   car: 'Ô tô',
@@ -89,11 +97,14 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
   cameraPreset,
   annotations,
   onChange,
+  newTrackId,
   autoThreshold,
   onAutoThreshold,
 }) => {
   const { t, lang } = useI18n();
   const [tool, setTool] = useState<Tool>('draw');
+  // Draw mode (CVAT): Shape = this frame only · Track = follows the object over the next frames
+  const [drawMode, setDrawMode] = useState<DrawMode>('shape');
   const [activeClass, setActiveClass] = useState<ObjClass>('motorbike');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hidden, setHidden] = useState<Set<string>>(new Set());
@@ -103,19 +114,21 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
   // Projection views: one can be maximised over the 3D viewport; the strip height is resizable
   const [maxView, setMaxView] = useState<ProjectionAxis | null>(null);
   const [stripH, setStripH] = useState<number>(() => {
-    const v = Number(localStorage.getItem('lidarsynthv.projStripH'));
-    return Number.isFinite(v) && v >= 140 ? v : 208;
+    const v = Number(localStorage.getItem(STRIP_KEY));
+    return Number.isFinite(v) && v >= STRIP_MIN_H ? v : STRIP_DEFAULT_H;
   });
+  // Right panel: object list or label (class) picker
+  const [panelTab, setPanelTab] = useState<'objects' | 'labels'>('objects');
   const columnRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    localStorage.setItem('lidarsynthv.projStripH', String(Math.round(stripH)));
+    localStorage.setItem(STRIP_KEY, String(Math.round(stripH)));
   }, [stripH]);
   const startStripResize = (e: React.PointerEvent) => {
     e.preventDefault();
     const startY = e.clientY;
     const startH = stripH;
     const total = columnRef.current?.getBoundingClientRect().height ?? 800;
-    const onMove = (ev: PointerEvent) => setStripH(Math.min(total * 0.75, Math.max(140, startH + (startY - ev.clientY))));
+    const onMove = (ev: PointerEvent) => setStripH(Math.min(total * 0.75, Math.max(STRIP_MIN_H, startH + (startY - ev.clientY))));
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
@@ -209,7 +222,7 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
   const duplicateSelected = useCallback(() => {
     if (!selected) return;
     const [wx, wy] = localDeltaToWorld(selected.yaw, 0, selected.dy + 0.4);
-    const copy: Box3D = { ...selected, id: nextId(), cx: selected.cx + wx, cy: selected.cy + wy, source: 'manual' };
+    const copy: Box3D = { ...selected, id: nextId(), cx: selected.cx + wx, cy: selected.cy + wy, source: 'manual', track_id: undefined, keyframe: undefined };
     commit([...annotations, ground ? snapToGround(copy, ground) : copy]);
     setSelectedId(copy.id);
   }, [annotations, commit, ground, nextId, selected]);
@@ -316,7 +329,8 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
         setSelectedId(hit.id);
         return;
       }
-      if (tool === 'select') {
+      // Draw tool: a single click on the road only deselects; a double-click creates the cuboid.
+      if (tool === 'select' || !hit.double) {
         setSelectedId(null);
         return;
       }
@@ -325,22 +339,29 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
         setStatus(t('That is the ego vehicle — it is never labelled', 'Đây là xe Ego — không gán box cho xe Ego'));
         return;
       }
-      const id = nextId();
+      const isTrack = drawMode === 'track';
+      const id = isTrack ? newTrackId() : nextId();
       const r = autoFitCuboid(pointsBuffer, ground, hit.x, hit.y, activeClass, id);
       if (overlapsEgo(r.box, 0)) {
         setStatus(t('That is the ego vehicle — it is never labelled', 'Đây là xe Ego — không gán box cho xe Ego'));
         return;
       }
-      commit([...annotations, { ...r.box, source: r.fitted ? 'auto_fit' : 'manual' }]);
+      const created: Box3D = { ...r.box, source: r.fitted ? 'auto_fit' : 'manual' };
+      commit([...annotations, isTrack ? { ...created, track_id: id, keyframe: true } : created]);
       setSelectedId(id);
       setStatus(
-        r.fitted
+        isTrack
+          ? t(
+              `New ${activeClass} track ${id} — copied to the following frames; edit it on a later frame to add a keyframe`,
+              `Đã tạo track ${classLabel(activeClass)} ${id} — đã chép sang các frame sau; sửa ở frame sau để thêm keyframe`,
+            )
+          : r.fitted
           ? t(`New ${activeClass} fitted to ${r.points} points`, `Đã tạo ${classLabel(activeClass)} khớp với ${r.points} điểm`)
           : t(`New ${activeClass} placed with class prior size`, `Đã đặt ${classLabel(activeClass)} với kích thước chuẩn của class`),
       );
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [activeClass, annotations, commit, ground, nextId, pointsBuffer, t, tool],
+    [activeClass, annotations, commit, drawMode, ground, newTrackId, nextId, pointsBuffer, t, tool],
   );
 
   const exportJson = useCallback(() => {
@@ -365,6 +386,8 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
           points_inside: pointsBuffer ? countPointsInBox(pointsBuffer, b) : null,
           source: b.source ?? 'manual',
           score: b.score ?? null,
+          track_id: b.track_id ?? null,
+          keyframe: b.track_id ? !!b.keyframe : null,
         };
       }),
     };
@@ -400,6 +423,10 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
         return;
       } else if (k === 'n' || k === 'N') setTool('draw');
       else if (k === 'v' || k === 'V') setTool('select');
+      else if (k === 't' || k === 'T') {
+        setTool('draw');
+        setDrawMode((m) => (m === 'shape' ? 'track' : 'shape'));
+      }
       else if (k === 'Escape') {
         if (maxView) {
           setMaxView(null);
@@ -408,7 +435,7 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
           setTool('select');
         }
       } else if (k === 'Delete' || k === 'Backspace') deleteSelected();
-      else if (k === 'f' || k === 'F') autoFitSelected();
+      else if (!e.altKey && (k === 'a' || k === 'A')) autoFitSelected();
       else if (k === 'g' || k === 'G') snapSelected();
       else if (k === 'r' || k === 'R') flipHeading();
       else if (k === 'h' || k === 'H') {
@@ -491,21 +518,28 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
         <button className={toolBtn(tool === 'draw')} onClick={() => setTool('draw')} title="N">
           <BoxSelect className="w-3.5 h-3.5" /> {t('Draw cuboid', 'Vẽ cuboid')}
         </button>
-        <span className="h-5 w-px bg-[#343a3f] mx-0.5" />
-        {OBJ_CLASSES.map((c, i) => (
-          <button
-            key={c}
-            onClick={() => setClass(c)}
-            title={`${i + 1}`}
-            className={`px-2 py-1 rounded-sm text-[11px] font-mono-tech flex items-center gap-1.5 border cursor-pointer ${
-              activeClass === c ? 'bg-[#21272a] border-white/60 text-white' : 'bg-[#121619] border-[#343a3f] text-[#a2a9b0] hover:text-white'
-            }`}
-          >
-            <span className="w-2 h-2 rounded-xs" style={{ background: classColor(c) }} />
-            {classLabel(c)}
-            <span className="text-[9px] text-[#697077]">{i + 1}</span>
-          </button>
-        ))}
+        <div className="flex items-center rounded-sm border border-[#343a3f] overflow-hidden" title="T">
+          {(
+            [
+              ['shape', 'Shape', t('Cuboid on this frame only', 'Cuboid chỉ ở frame này')],
+              ['track', 'Track', t('Cuboid that follows the object over the next frames', 'Cuboid theo object qua các frame sau')],
+            ] as const
+          ).map(([id, label, tip]) => (
+            <button
+              key={id}
+              onClick={() => {
+                setDrawMode(id);
+                setTool('draw');
+              }}
+              title={`${tip} (T)`}
+              className={`px-2 py-1 text-[11px] font-mono-tech cursor-pointer ${
+                drawMode === id ? 'bg-[#00E0FF]/15 text-[#00E0FF]' : 'bg-[#121619] text-[#a2a9b0] hover:text-white'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         <span className="h-5 w-px bg-[#343a3f] mx-0.5" />
         <button className={actBtn} onClick={runAutoLabel} disabled={!pointsBuffer}>
           <Sparkles className="w-3.5 h-3.5 text-[#00FF66]" /> {t('Auto-label scene', 'Auto-label cả scene')}
@@ -529,7 +563,7 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
           />
           <span className="text-white w-8 text-right">{autoThreshold.toFixed(2)}</span>
         </label>
-        <button className={actBtn} onClick={autoFitSelected} disabled={!selected} title="F">
+        <button className={actBtn} onClick={autoFitSelected} disabled={!selected} title="A">
           <Wand2 className="w-3.5 h-3.5 text-[#00E0FF]" /> {t('Auto-fit', 'Auto-fit')}
         </button>
         {!!manifest?.gt_boxes.length && (
@@ -589,10 +623,10 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
             />
             <div className="absolute top-2 left-2 z-10 bg-[#21272a]/92 backdrop-blur-md border border-[#343a3f] rounded-sm px-2.5 py-1.5 text-[11px] font-mono-tech text-slate-200 pointer-events-none max-w-md">
               {tool === 'draw'
-                ? t(
-                    `Click on an object (or empty road) to place a ${activeClass} cuboid — it auto-fits to the nearest point cluster.`,
-                    `Click vào object (hoặc mặt đường trống) để đặt cuboid ${classLabel(activeClass)} — box tự khớp với cụm điểm gần nhất.`,
-                  )
+                ? `${drawMode === 'track' ? '[Track] ' : '[Shape] '}${t(
+                    `Double-click an object (or empty road) to place a ${activeClass} cuboid — it auto-fits to the nearest point cluster.`,
+                    `Double-click vào object (hoặc mặt đường trống) để đặt cuboid ${classLabel(activeClass)} — box tự khớp với cụm điểm gần nhất.`,
+                  )}`
                 : t('Click a cuboid to select it. Drag to orbit, scroll to zoom.', 'Click vào cuboid để chọn. Kéo để xoay, cuộn để zoom.')}
             </div>
             {status && (
@@ -604,8 +638,11 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
               <div className="absolute top-12 left-2 z-10 bg-[#121619]/95 border border-[#343a3f] rounded-sm p-3 text-[11px] font-mono-tech text-slate-300 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
                 {[
                   ['N / V', t('Draw / Select tool', 'Công cụ vẽ / chọn')],
+                  ['T', t('Draw mode Shape / Track', 'Chế độ vẽ Shape / Track')],
                   ['1–5', t('Set class', 'Đổi class')],
-                  ['F', 'Auto-fit'],
+                  ['A', 'Auto-fit'],
+                  ['Space', t('Auto-play frames on / off', 'Bật / tắt tự chuyển frame')],
+                  ['D / F', t('Previous / next frame', 'Frame trước / frame sau')],
                   ['G', t('Snap to ground', 'Đặt sát mặt đất')],
                   ['↑ ↓ ← →', t('Move 0.1 m (Shift 0.5 m)', 'Di chuyển 0.1 m (Shift 0.5 m)')],
                   ['PgUp / PgDn', t('Move up / down', 'Lên / xuống')],
@@ -646,7 +683,7 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
           {/* Drag handle to resize the projection strip */}
           <div
             onPointerDown={startStripResize}
-            onDoubleClick={() => setStripH(208)}
+            onDoubleClick={() => setStripH(STRIP_DEFAULT_H)}
             className="h-1.5 shrink-0 bg-[#121619] border-t border-[#343a3f] cursor-row-resize hover:bg-[#00E0FF]/40 transition-colors"
             title={t('Drag to resize · double-click to reset', 'Kéo để đổi chiều cao · double-click để về mặc định')}
           />
@@ -680,11 +717,58 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
 
         {/* Right objects / attributes panel */}
         <aside className="w-72 shrink-0 border-l border-[#343a3f] flex flex-col min-h-0">
-          <div className="h-8 px-2.5 border-b border-[#343a3f] flex items-center justify-between text-[10px] font-mono-tech uppercase tracking-wider text-[#a2a9b0]">
-            <span>
-              {t('Objects', 'Object')} ({annotations.length})
-            </span>
+          <div className="h-8 shrink-0 border-b border-[#343a3f] grid grid-cols-2 text-[10px] font-mono-tech uppercase tracking-wider">
+            {(
+              [
+                ['objects', `${t('Objects', 'Object')} (${annotations.length})`],
+                ['labels', `${t('Labels', 'Label')} (${OBJ_CLASSES.length})`],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                onClick={() => setPanelTab(id)}
+                className={`flex items-center justify-center border-b-2 cursor-pointer ${
+                  panelTab === id ? 'border-[#00E0FF] text-white bg-[#171c20]' : 'border-transparent text-[#a2a9b0] hover:text-white'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
           </div>
+
+          {panelTab === 'labels' && (
+            <div className="flex-1 min-h-0 overflow-y-auto">
+              <div className="px-2.5 py-2 text-[10px] text-[#697077] leading-relaxed">
+                {t(
+                  'Pick the label for new cuboids. With a cuboid selected, it also changes that cuboid. Keys 1–5.',
+                  'Chọn label cho cuboid mới. Nếu đang chọn một cuboid thì label của cuboid đó cũng đổi theo. Phím 1–5.',
+                )}
+              </div>
+              {OBJ_CLASSES.map((c, i) => {
+                const active = activeClass === c;
+                const count = annotations.filter((b) => b.class === c).length;
+                return (
+                  <button
+                    key={c}
+                    onClick={() => setClass(c)}
+                    className={`w-full px-2.5 py-2 border-b border-[#343a3f]/60 flex items-center gap-2 text-left text-[11px] font-mono-tech cursor-pointer ${
+                      active ? 'bg-[#21272a] text-white' : 'text-[#a2a9b0] hover:bg-[#171c20] hover:text-white'
+                    }`}
+                  >
+                    <span
+                      className="w-3 h-3 rounded-xs shrink-0 border"
+                      style={{ background: classColor(c), borderColor: active ? '#ffffff' : 'transparent' }}
+                    />
+                    <span className="flex-1 truncate">{classLabel(c)}</span>
+                    <span className="text-[10px] text-[#a2a9b0]">{count} ▣</span>
+                    <span className="text-[9px] px-1 rounded-xs bg-black/40 border border-[#343a3f] text-[#697077]">{i + 1}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {panelTab === 'objects' && (
           <div className="flex-1 min-h-0 overflow-y-auto">
             {annotations.length === 0 && (
               <div className="p-3 text-[11px] text-[#697077] leading-relaxed">
@@ -723,6 +807,16 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
                     {SOURCE_TAG[b.source ?? 'manual'] ?? 'MAN'}
                     {b.source === 'auto_label' && b.score != null ? ` ${b.score.toFixed(2)}` : ''}
                   </span>
+                  {b.track_id && (
+                    <span
+                      className={`text-[9px] px-1 rounded-xs border ${
+                        b.keyframe ? 'border-[#00E0FF]/60 text-[#00E0FF]' : 'border-[#343a3f] text-[#697077]'
+                      }`}
+                      title={b.keyframe ? t('Track keyframe', 'Keyframe của track') : t('Track, interpolated', 'Track, nội suy')}
+                    >
+                      {b.keyframe ? 'TRK◆' : 'TRK'}
+                    </span>
+                  )}
                   <span className="text-[10px] w-9 text-right">{pointCounts.get(b.id) ?? 0}p</span>
                   <button onClick={toggle(setHidden)} className="hover:text-white cursor-pointer">
                     {isHidden ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
@@ -735,8 +829,10 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
             })}
           </div>
 
+          )}
+
           {/* Attributes */}
-          {selected && (
+          {panelTab === 'objects' && selected && (
             <div className="shrink-0 border-t border-[#343a3f] p-2.5 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-[10px] font-mono-tech uppercase tracking-wider text-[#a2a9b0]">

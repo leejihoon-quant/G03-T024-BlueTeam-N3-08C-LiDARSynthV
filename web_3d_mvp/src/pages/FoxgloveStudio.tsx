@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Play,
@@ -11,12 +11,11 @@ import {
   ChevronRight,
   LogOut,
   UserCircle2,
+  UploadCloud,
 } from 'lucide-react';
 import { AnnotationWorkspace } from '../components/AnnotationWorkspace';
-import { DatasetPanel } from '../components/DatasetPanel';
+import { ACCEPT, DatasetPanel } from '../components/DatasetPanel';
 import {
-  type BinLayout,
-  type ForwardAxis,
   type UploadedFrame,
   boxToSource,
   buildZip,
@@ -25,11 +24,11 @@ import {
   readPointCloudFile,
   toSourceBin,
 } from '../lib/pointCloudIO';
-import { REAL_DEMO_SCENES } from '../data/realMetrics';
 import { LangToggle, useI18n } from '../i18n';
 import { useAuth } from '../auth';
 import { bevOverlap } from '../lib/geometry';
 import { DEFAULT_AUTO_LABEL, autoLabelScene } from '../lib/autoLabel';
+import { applyFrameEdit, nextTrackId } from '../lib/tracks';
 import {
   buildCloud,
   DEFAULT_WEATHER,
@@ -63,6 +62,9 @@ const nextObjId = (boxes: Box3D[]) => {
   return `obj_${max + 1}`;
 };
 
+/** Delay between frames while auto-play (Space) is on. */
+const SCENE_AUTOPLAY_MS = 500;
+
 const tick = () => new Promise((res) => setTimeout(res, 0));
 
 interface FoxgloveStudioProps {
@@ -73,13 +75,9 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
   const { t } = useI18n();
   const { user, logout } = useAuth();
   const [loggingOut, setLoggingOut] = useState<boolean>(false);
-  const [sceneIdx, setSceneIdx] = useState<number>(0);
+  const emptyFileRef = useRef<HTMLInputElement>(null);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
 
-  const [manifest, setManifest] = useState<SceneManifest | null>(null);
-  const [pointsBuffer, setPointsBuffer] = useState<Float32Array | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
 
   const [colorMode, setColorMode] = useState<ColorMode>('cinema');
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('ego3d');
@@ -91,8 +89,6 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
   // User-uploaded dataset
   const [uploaded, setUploaded] = useState<UploadedFrame[]>([]);
   const [activeUpload, setActiveUpload] = useState<string | null>(null);
-  const [uploadForward, setUploadForward] = useState<ForwardAxis>('y');
-  const [binLayout, setBinLayout] = useState<BinLayout>('auto');
   const [datasetBusy, setDatasetBusy] = useState<string>('');
   const [datasetMsg, setDatasetMsg] = useState<string>('');
   const [dragOver, setDragOver] = useState<boolean>(false);
@@ -108,62 +104,34 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
   }, []);
   const activeFrame = activeUpload ? (uploaded.find((f) => f.id === activeUpload) ?? null) : null;
 
-  const currentSceneMeta = REAL_DEMO_SCENES[sceneIdx];
   const setW = (patch: Partial<WeatherSim>) => setWeather((w) => ({ ...w, ...patch }));
 
-  // Load selected real binary + JSON manifest from /real_demo_assets/
-  useEffect(() => {
-    if (activeFrame) {
-      setManifest(frameManifest(activeFrame));
-      setPointsBuffer(activeFrame.buffer);
-      setLoadError(null);
-      setLoading(false);
-      return;
-    }
-    let cancelled = false;
-    async function fetchScene() {
-      setLoading(true);
-      setLoadError(null);
-      try {
-        const base = `/real_demo_assets/${currentSceneMeta.folder}`;
-        const rJ = await fetch(`${base}/${currentSceneMeta.id}.json`);
-        if (!rJ.ok) throw new Error(`HTTP ${rJ.status} loading ${currentSceneMeta.id}.json`);
-        const meta: SceneManifest = await rJ.json();
-        const rB = await fetch(`${base}/${meta.binary_file}`);
-        if (!rB.ok) throw new Error(`HTTP ${rB.status} loading ${meta.binary_file}`);
-        const buf = await rB.arrayBuffer();
-        if (!cancelled) {
-          setManifest(meta);
-          setPointsBuffer(new Float32Array(buf));
-          setWeather((w) => ({ ...w, rainMmH: currentSceneMeta.rainMmH }));
-          setLoading(false);
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setLoadError(err instanceof Error ? err.message : 'Failed to load scene');
-          setLoading(false);
-        }
-      }
-    }
-    fetchScene();
-    return () => {
-      cancelled = true;
-    };
-  }, [currentSceneMeta, activeFrame]);
+  // Only user-uploaded frames are edited; with none uploaded the editor stays empty.
+  const manifest = useMemo(() => (activeFrame ? frameManifest(activeFrame) : null), [activeFrame]);
+  const pointsBuffer = activeFrame?.buffer ?? null;
 
   useEffect(() => {
-    if (!autoPlayScenes) return;
-    const id = window.setInterval(() => setSceneIdx((prev) => (prev + 1) % REAL_DEMO_SCENES.length), 4500);
+    if (!autoPlayScenes || uploaded.length < 2) return;
+    const id = window.setInterval(
+      () =>
+        setActiveUpload((cur) => {
+          const i = uploaded.findIndex((f) => f.id === cur);
+          return uploaded[(i + 1) % uploaded.length].id;
+        }),
+      SCENE_AUTOPLAY_MS,
+    );
     return () => window.clearInterval(id);
-  }, [autoPlayScenes]);
+  }, [autoPlayScenes, uploaded]);
 
-  const sceneKey = activeFrame?.id ?? currentSceneMeta.id;
-  const sceneTitle = activeFrame ? activeFrame.name : t(currentSceneMeta.title, currentSceneMeta.titleVi);
+  const sceneKey = activeFrame?.id ?? '';
   const sceneAnnotations = annoStore[sceneKey] ?? [];
+  const frameOrder = useMemo(() => uploaded.map((f) => f.id), [uploaded]);
+  // Track cuboids are propagated / interpolated over the other frames of the dataset
   const setSceneAnnotations = useCallback(
-    (boxes: Box3D[]) => setAnnoStore((s) => ({ ...s, [sceneKey]: boxes })),
-    [sceneKey],
+    (boxes: Box3D[]) => setAnnoStore((s) => applyFrameEdit(s, frameOrder, sceneKey, boxes)),
+    [frameOrder, sceneKey],
   );
+  const newTrackId = useCallback(() => nextTrackId(annoStore), [annoStore]);
 
   // ── Dataset upload / auto-label / export ──
   const handleFiles = useCallback(
@@ -176,7 +144,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
         setDatasetBusy(t(`Reading ${i + 1}/${clouds.length}: ${clouds[i].name}`, `Đang đọc ${i + 1}/${clouds.length}: ${clouds[i].name}`));
         await tick();
         try {
-          added.push(await readPointCloudFile(clouds[i], { forward: uploadForward, binLayout }));
+          added.push(await readPointCloudFile(clouds[i], { forward: 'y', binLayout: 'auto' }));
         } catch (err) {
           errors.push(err instanceof Error ? err.message : String(err));
         }
@@ -209,7 +177,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
         ),
       );
     },
-    [binLayout, t, uploadForward, uploaded],
+    [t, uploaded],
   );
 
   const importLabelsForActive = useCallback(
@@ -272,6 +240,8 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
           yaw: s.yaw,
           source: s.source ?? 'manual',
           score: s.score ?? null,
+          track_id: s.track_id ?? null,
+          keyframe: s.track_id ? !!s.keyframe : null,
         };
       });
       files.push({
@@ -331,19 +301,46 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
         delete n[id];
         return n;
       });
-      if (activeUpload === id) setActiveUpload(null);
+      // keep a frame open: move to the neighbour of the removed one (empty screen only when none is left)
+      if (activeUpload === id) {
+        const i = uploaded.findIndex((f) => f.id === id);
+        const rest = uploaded.filter((f) => f.id !== id);
+        setActiveUpload(rest.length ? rest[Math.min(i, rest.length - 1)].id : null);
+      }
     },
-    [activeUpload],
+    [activeUpload, uploaded],
   );
 
-  const stepScene = (dir: 1 | -1) => {
-    if (activeFrame && uploaded.length) {
+  const stepScene = useCallback(
+    (dir: 1 | -1) => {
+      if (!activeFrame || !uploaded.length) return;
       const i = uploaded.findIndex((f) => f.id === activeFrame.id);
       setActiveUpload(uploaded[(i + dir + uploaded.length) % uploaded.length].id);
-      return;
-    }
-    setSceneIdx((prev) => (prev + dir + REAL_DEMO_SCENES.length) % REAL_DEMO_SCENES.length);
-  };
+    },
+    [activeFrame, uploaded],
+  );
+
+  // Frame shortcuts: Space = auto-play on/off · F = next frame · D = previous frame
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      const tag = el?.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || el?.isContentEditable) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || !activeFrame) return;
+      if (e.code === 'Space') {
+        e.preventDefault(); // no page scroll, no re-click of the focused button
+        setAutoPlayScenes((v) => !v);
+      } else if (e.key === 'f' || e.key === 'F') {
+        e.preventDefault();
+        stepScene(1);
+      } else if (e.key === 'd' || e.key === 'D') {
+        e.preventDefault();
+        stepScene(-1);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [activeFrame, stepScene]);
 
   const alpha = extinction(weather);
   const effRange = halfPowerRange(weather);
@@ -462,10 +459,6 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
                     frames={uploaded}
                     activeId={activeUpload}
                     labelCounts={Object.fromEntries(uploaded.map((f) => [f.id, annoStore[f.id]?.length ?? 0]))}
-                    forward={uploadForward}
-                    onForward={setUploadForward}
-                    binLayout={binLayout}
-                    onBinLayout={setBinLayout}
                     onFiles={handleFiles}
                     onImportLabels={importLabelsForActive}
                     onSelect={setActiveUpload}
@@ -591,7 +584,8 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
               </div>
             </div>
           )}
-
+          {activeFrame ? (
+          <>
             <AnnotationWorkspace
               sceneId={sceneKey}
               forward={activeFrame?.forward ?? 'y'}
@@ -603,70 +597,78 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
               cameraPreset={cameraPreset}
               annotations={sceneAnnotations}
               onChange={setSceneAnnotations}
+              newTrackId={newTrackId}
               autoThreshold={autoThreshold}
               onAutoThreshold={updateAutoThreshold}
             />
 
-          {(loading || loadError) && (
-            <div className="absolute inset-0 z-20 bg-black/75 flex items-center justify-center">
-              <div className="px-4 py-3 rounded-sm bg-[#21272a] border border-[#343a3f] text-xs font-mono-tech text-slate-200">
-                {loadError
-                  ? `${t('Error', 'Lỗi')}: ${loadError}`
-                  : t(`Loading ${currentSceneMeta.id} point cloud...`, `Đang tải point cloud ${currentSceneMeta.id}...`)}
+          </>
+          ) : (
+            <div className="flex-1 flex items-center justify-center p-6">
+              <div className="max-w-md w-full flex flex-col items-center text-center gap-3 px-6 py-10 rounded-sm border-2 border-dashed border-[#343a3f]">
+                <UploadCloud className="w-10 h-10 text-[#00E0FF]" />
+                <div className="text-sm font-semibold text-white">
+                  {t('No point cloud loaded', 'Chưa có point cloud nào')}
+                </div>
+                <p className="text-xs text-[#a2a9b0] leading-relaxed">
+                  {t(
+                    'Drag & drop point clouds (.bin .pcd .ply .xyz) and label .json files here, or pick them from your computer.',
+                    'Kéo thả point cloud (.bin .pcd .ply .xyz) và file label .json vào đây, hoặc chọn từ máy tính.',
+                  )}
+                </p>
+                <input
+                  ref={emptyFileRef}
+                  type="file"
+                  multiple
+                  accept={ACCEPT}
+                  className="hidden"
+                  onChange={(e) => {
+                    const files = Array.from(e.target.files ?? []);
+                    e.target.value = '';
+                    if (files.length) handleFiles(files);
+                  }}
+                />
+                <button
+                  onClick={() => emptyFileRef.current?.click()}
+                  disabled={!!datasetBusy}
+                  className="px-3 py-1.5 rounded-sm bg-[#00E0FF] hover:bg-[#38e8ff] text-black font-semibold text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+                >
+                  <UploadCloud className="w-3.5 h-3.5" />
+                  {datasetBusy || t('Upload files', 'Tải file lên')}
+                </button>
               </div>
             </div>
           )}
 
           {/* BOTTOM TIMELINE & CAMERA BAR */}
+          {activeFrame && (
             <div className="h-11 shrink-0 bg-[#121619] border-t border-[#343a3f] px-3 flex items-center justify-between gap-4">
               <div className="flex items-center gap-2 min-w-0 flex-1">
                 <button
                   onClick={() => stepScene(-1)}
                   className="p-1.5 rounded-sm bg-[#21272a] hover:bg-[#2c3438] border border-[#343a3f] text-slate-200 cursor-pointer"
-                  title={t('Previous scene', 'Scene trước')}
+                  title={`${t('Previous scene', 'Scene trước')} (D)`}
                 >
                   <SkipBack className="w-3.5 h-3.5" />
                 </button>
                 <button
                   onClick={() => setAutoPlayScenes((v) => !v)}
                   className="p-1.5 rounded-sm bg-[#00E0FF] hover:bg-[#38e8ff] text-black cursor-pointer"
-                  title={autoPlayScenes ? t('Pause scene cycle', 'Dừng chuyển scene') : t('Auto-cycle scenes', 'Tự động chuyển scene')}
+                  title={`${autoPlayScenes ? t('Pause scene cycle', 'Dừng chuyển scene') : t('Auto-cycle scenes', 'Tự động chuyển scene')} (Space)`}
                 >
                   {autoPlayScenes ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
                 </button>
                 <button
                   onClick={() => stepScene(1)}
                   className="p-1.5 rounded-sm bg-[#21272a] hover:bg-[#2c3438] border border-[#343a3f] text-slate-200 cursor-pointer"
-                  title={t('Next scene', 'Scene tiếp theo')}
+                  title={`${t('Next scene', 'Scene tiếp theo')} (F)`}
                 >
                   <SkipForward className="w-3.5 h-3.5" />
                 </button>
 
-                <div className="hidden sm:flex items-center gap-1 flex-1 max-w-md mx-2">
-                  {REAL_DEMO_SCENES.map((s, idx) => (
-                    <button
-                      key={s.id}
-                      onClick={() => {
-                        setActiveUpload(null);
-                        setSceneIdx(idx);
-                      }}
-                      title={t(s.title, s.titleVi)}
-                      className={`h-2 flex-1 rounded-xs transition-colors cursor-pointer ${
-                        !activeFrame && idx === sceneIdx
-                          ? 'bg-[#00E0FF]'
-                          : idx < 5
-                            ? 'bg-[#343a3f] hover:bg-[#525960]'
-                            : 'bg-[#21272a] hover:bg-[#343a3f]'
-                      }`}
-                    />
-                  ))}
-                </div>
-
                 <span className="text-[11px] font-mono-tech text-[#a2a9b0] truncate">
-                  {activeFrame
-                    ? `${t('Dataset', 'Dataset')} ${uploaded.findIndex((f) => f.id === activeFrame.id) + 1}/${uploaded.length}`
-                    : `${sceneIdx + 1}/${REAL_DEMO_SCENES.length}`}{' '}
-                  · <span className="text-slate-200">{sceneTitle}</span>
+                  {t('Dataset', 'Dataset')} {uploaded.findIndex((f) => f.id === activeFrame.id) + 1}/{uploaded.length} ·{' '}
+                  <span className="text-slate-200">{activeFrame.name}</span>
                 </span>
               </div>
 
@@ -692,6 +694,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
                   ))}
               </div>
             </div>
+          )}
         </main>
       </div>
     </div>
