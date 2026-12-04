@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { LandingPage } from './pages/LandingPage';
 import { FoxgloveStudio, type StudioTab } from './pages/FoxgloveStudio';
 import { LaunchVideoPlayer } from './components/LaunchVideoPlayer';
+import { AuthScreen } from './components/AuthScreen';
+import { useAuth } from './auth';
 import type { AppRoute } from './types';
 
 function routeFromHash(): AppRoute {
@@ -22,6 +24,7 @@ function tabFromHash(): StudioTab {
 export const App: React.FC = () => {
   const [route, setRoute] = useState<AppRoute>(() => routeFromHash());
   const [studioTab, setStudioTab] = useState<StudioTab>(() => tabFromHash());
+  const { status: authStatus } = useAuth();
 
   useEffect(() => {
     const onHashChange = () => setRoute(routeFromHash());
@@ -52,6 +55,13 @@ export const App: React.FC = () => {
   }
 
   if (route === 'studio') {
+    // The Studio requires a signed-in user.
+    if (authStatus === 'loading') {
+      return <div className="h-screen w-screen bg-[#121619]" aria-busy="true" />;
+    }
+    if (authStatus === 'guest') {
+      return <AuthScreen onBackLanding={() => navigate('landing')} />;
+    }
     return (
       <FoxgloveStudio
         initialTab={studioTab}

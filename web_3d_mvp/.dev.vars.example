@@ -1,0 +1,14 @@
+# Copy to .dev.vars for `npm run dev` (never commit .dev.vars).
+
+# --- Verification emails (Resend, https://resend.com) ---
+# Leave RESEND_API_KEY empty in local dev: the confirmation link is then shown on the
+# "Check your inbox" screen and printed in the wrangler console instead of being emailed.
+# Without a verified domain, Resend's onboarding@resend.dev sender only delivers to your own Resend account email.
+RESEND_API_KEY=
+EMAIL_FROM=LiDARSynthV <no-reply@your-domain.com>
+
+# --- Google sign-in (currently disabled, see TODO(google-signin)) ---
+# Google Cloud Console > APIs & Services > Credentials > OAuth client ID (Web application).
+# Authorized redirect URI for local dev: http://localhost:5173/api/auth/google/callback
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=

@@ -21,6 +21,8 @@ import {
   ChevronLeft,
   ChevronRight,
   PenSquare,
+  LogOut,
+  UserCircle2,
 } from 'lucide-react';
 import { LidarViewport, type CameraSyncState } from '../components/LidarViewport';
 import { RoiDashboard } from '../components/RoiDashboard';
@@ -39,6 +41,7 @@ import {
 } from '../lib/pointCloudIO';
 import { REAL_DEMO_SCENES } from '../data/realMetrics';
 import { LangToggle, useI18n } from '../i18n';
+import { useAuth } from '../auth';
 import { bevOverlap, classColor, findFreePlacement, getGround, matchDetections } from '../lib/geometry';
 import { DEFAULT_AUTO_LABEL, autoLabelScene } from '../lib/autoLabel';
 import {
@@ -87,6 +90,8 @@ interface FoxgloveStudioProps {
 
 export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ initialTab = 'split', onBackLanding, onOpenVideo }) => {
   const { t } = useI18n();
+  const { user, logout } = useAuth();
+  const [loggingOut, setLoggingOut] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<StudioTab>(initialTab);
   const [sceneIdx, setSceneIdx] = useState<number>(0);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
@@ -565,6 +570,27 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ initialTab = 'sp
             <Download className="w-3.5 h-3.5" />
             <span className="hidden md:inline">{t('Export JSON', 'Xuất JSON')}</span>
           </button>
+          <span className="h-4 w-px bg-[#343a3f]" />
+          <div
+            className="hidden sm:flex items-center gap-1.5 text-xs text-[#a2a9b0] max-w-[160px]"
+            title={user ? `${user.full_name} <${user.email}>` : undefined}
+          >
+            <UserCircle2 className="w-4 h-4 shrink-0 text-[#00E0FF]" />
+            <span className="truncate">{user?.full_name}</span>
+          </div>
+          <button
+            onClick={async () => {
+              if (loggingOut) return;
+              setLoggingOut(true);
+              await logout().catch(() => undefined);
+            }}
+            disabled={loggingOut}
+            title={t('Sign out', 'Đăng xuất')}
+            className="px-2.5 py-1 rounded-sm text-xs text-[#a2a9b0] hover:text-white hover:bg-[#21272a] border border-[#343a3f] flex items-center gap-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">{t('Sign out', 'Đăng xuất')}</span>
+          </button>
         </div>
       </header>
 
@@ -613,44 +639,46 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ initialTab = 'sp
                     message={datasetMsg}
                   />
                 )}
-                {/* Scene list */}
-                <div className="space-y-2">
-                  <div className="text-[10px] font-mono-tech uppercase tracking-wider text-[#a2a9b0]">
-                    {t('Real Singapore LiDAR Scenes (8)', 'Scene LiDAR thật Singapore (8)')}
+                {/* Scene list (hidden on the 3D Labeling tab, which uses the dataset panel) */}
+                {activeTab !== 'annotate' && (
+                  <div className="space-y-2">
+                    <div className="text-[10px] font-mono-tech uppercase tracking-wider text-[#a2a9b0]">
+                      {t('Real Singapore LiDAR Scenes (8)', 'Scene LiDAR thật Singapore (8)')}
+                    </div>
+                    <div className="space-y-1">
+                      {REAL_DEMO_SCENES.map((s, idx) => {
+                        const selected = !activeFrame && idx === sceneIdx;
+                        const nAnno = annoStore[s.id]?.length ?? 0;
+                        return (
+                          <button
+                            key={s.id}
+                            onClick={() => {
+                              setActiveUpload(null);
+                              setSceneIdx(idx);
+                            }}
+                            className={`w-full text-left px-2.5 py-2 rounded-sm border transition-colors cursor-pointer ${
+                              selected
+                                ? 'bg-[#21272a] border-[#00E0FF]/70 text-white'
+                                : 'bg-[#171c20] border-[#343a3f]/60 text-[#a2a9b0] hover:text-white hover:border-[#343a3f]'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-medium truncate">{t(s.title, s.titleVi)}</span>
+                              {nAnno > 0 ? (
+                                <span className="text-[10px] font-mono-tech text-amber-300 shrink-0">{nAnno} ▣</span>
+                              ) : s.vnGain !== undefined ? (
+                                <span className="text-[10px] font-mono-tech text-[#00FF66] shrink-0">+{s.vnGain} VRU</span>
+                              ) : (
+                                <span className="text-[10px] font-mono-tech text-[#00E0FF] shrink-0">{s.rainMmH} mm/h</span>
+                              )}
+                            </div>
+                            <div className="text-[10px] text-[#a2a9b0] truncate mt-0.5">{t(s.subtitle, s.subtitleVi)}</div>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <div className="space-y-1">
-                    {REAL_DEMO_SCENES.map((s, idx) => {
-                      const selected = !activeFrame && idx === sceneIdx;
-                      const nAnno = annoStore[s.id]?.length ?? 0;
-                      return (
-                        <button
-                          key={s.id}
-                          onClick={() => {
-                            setActiveUpload(null);
-                            setSceneIdx(idx);
-                          }}
-                          className={`w-full text-left px-2.5 py-2 rounded-sm border transition-colors cursor-pointer ${
-                            selected
-                              ? 'bg-[#21272a] border-[#00E0FF]/70 text-white'
-                              : 'bg-[#171c20] border-[#343a3f]/60 text-[#a2a9b0] hover:text-white hover:border-[#343a3f]'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-medium truncate">{t(s.title, s.titleVi)}</span>
-                            {nAnno > 0 ? (
-                              <span className="text-[10px] font-mono-tech text-amber-300 shrink-0">{nAnno} ▣</span>
-                            ) : s.vnGain !== undefined ? (
-                              <span className="text-[10px] font-mono-tech text-[#00FF66] shrink-0">+{s.vnGain} VRU</span>
-                            ) : (
-                              <span className="text-[10px] font-mono-tech text-[#00E0FF] shrink-0">{s.rainMmH} mm/h</span>
-                            )}
-                          </div>
-                          <div className="text-[10px] text-[#a2a9b0] truncate mt-0.5">{t(s.subtitle, s.subtitleVi)}</div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+                )}
 
                 {/* Weather simulation */}
                 <div className="p-3 rounded-sm bg-[#21272a] border border-[#343a3f] space-y-2.5">
