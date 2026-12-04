@@ -13,6 +13,8 @@ interface DatasetPanelProps {
   onRemove: (id: string) => void;
   onAutoLabelAll: () => void;
   onExport: () => void;
+  /** Opens the CVAT export dialog (Kitti Raw / Datumaro 3D / Sly Point Cloud). */
+  onExportCvat?: () => void;
   busy: string;
   message: string;
 }
@@ -29,6 +31,7 @@ export const DatasetPanel: React.FC<DatasetPanelProps> = ({
   onRemove,
   onAutoLabelAll,
   onExport,
+  onExportCvat,
   busy,
   message,
 }) => {
@@ -128,6 +131,15 @@ export const DatasetPanel: React.FC<DatasetPanelProps> = ({
         >
           <PackageOpen className="w-3.5 h-3.5" /> {t('Export rainy dataset (.zip)', 'Xuất dataset mưa (.zip)')}
         </button>
+        {onExportCvat && (
+          <button
+            onClick={onExportCvat}
+            disabled={!frames.length || !!busy}
+            className="col-span-2 py-1.5 px-2 rounded-sm text-[11px] font-semibold bg-[#21272a] hover:bg-[#2c3438] border border-[#00E0FF] text-[#00E0FF] flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <PackageOpen className="w-3.5 h-3.5" /> {t('Export for CVAT…', 'Xuất cho CVAT…')}
+          </button>
+        )}
       </div>
       {(busy || message) && (
         <div className={`text-[10px] font-mono-tech leading-relaxed ${busy ? 'text-[#00E0FF]' : 'text-[#00FF66]'}`}>{busy || message}</div>

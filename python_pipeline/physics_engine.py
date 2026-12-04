@@ -86,6 +86,7 @@ def insert_objects_with_occlusion(
     h_res_deg: float = 0.35,
     v_channels: int = 32,
     v_fov_deg: Tuple[float, float] = (-30.0, 10.0),
+    check_collision: bool = True,
 ) -> Tuple[np.ndarray, List[Dict], np.ndarray]:
     """
     Insert real/banked 3D objects into a clear LiDAR scene with:
@@ -105,7 +106,9 @@ def insert_objects_with_occlusion(
 
     for obj_pts, obj_box in objects_to_insert:
         margin = 0.25 if obj_box["class"] == "motorbike" else 0.55
-        if any(_bev_boxes_overlap(obj_box, existing, margin=margin) for existing in merged_boxes):
+        if check_collision and any(
+            _bev_boxes_overlap(obj_box, existing, margin=margin) for existing in merged_boxes
+        ):
             continue
 
         all_points.append(obj_pts.astype(np.float32))

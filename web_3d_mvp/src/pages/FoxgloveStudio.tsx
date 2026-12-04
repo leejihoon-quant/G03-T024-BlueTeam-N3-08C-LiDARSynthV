@@ -37,6 +37,14 @@ import {
   halfPowerRange,
   type WeatherSim,
 } from '../lib/weather';
+import {
+  buildDatasetZip,
+  safeName,
+  CVAT_DATASET_FORMATS,
+  type CvatDatasetFormat,
+  type CvatFrame,
+  type CvatPointFormat,
+} from '../utils/cvatExport';
 import type { Box3D, CameraPreset, ColorMode, SceneManifest } from '../types';
 
 /** Uploaded frames have no GT / detector outputs; wrap them in a minimal manifest. */
@@ -89,6 +97,10 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
   // User-uploaded dataset
   const [uploaded, setUploaded] = useState<UploadedFrame[]>([]);
   const [activeUpload, setActiveUpload] = useState<string | null>(null);
+  const [cvatDialog, setCvatDialog] = useState<boolean>(false);
+  const [cvatFormat, setCvatFormat] = useState<CvatDatasetFormat>('kitti_raw');
+  const [cvatPointFormat, setCvatPointFormat] = useState<CvatPointFormat>('pcd');
+  const [cvatName, setCvatName] = useState<string>('');
   const [datasetBusy, setDatasetBusy] = useState<string>('');
   const [datasetMsg, setDatasetMsg] = useState<string>('');
   const [dragOver, setDragOver] = useState<boolean>(false);
@@ -293,6 +305,62 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
     );
   }, [annoStore, t, uploaded, weather]);
 
+  /** All uploaded frames -> one multi-frame CVAT zip (rain simulated, cuboids as labelled). */
+  const exportCvat = useCallback(async () => {
+    const t0 = performance.now();
+    const cvatFrames: CvatFrame[] = [];
+    const perFrame: Record<string, unknown>[] = [];
+    for (let i = 0; i < uploaded.length; i++) {
+      const f = uploaded[i];
+      setDatasetBusy(t(`CVAT: simulating ${i + 1}/${uploaded.length}: ${f.name}`, `CVAT: đang mô phỏng ${i + 1}/${uploaded.length}: ${f.name}`));
+      await tick();
+      const boxes = annoStore[f.id] ?? [];
+      const sim = buildCloud({ buf: f.buffer, colorMode: 'cinema', weather, inserted: [], sprayBoxes: boxes, emitRaw: true });
+      // Points and cuboids both stay in the studio's internal axes (x forward, y left, z up).
+      cvatFrames.push({ name: f.name, points: sim.raw!, boxes });
+      let overlapPairs = 0;
+      for (let a = 0; a < boxes.length; a++) {
+        for (let b = a + 1; b < boxes.length; b++) if (bevOverlap(boxes[a], boxes[b], 0)) overlapPairs++;
+      }
+      perFrame.push({
+        index: i,
+        frame: f.name,
+        points_out: sim.raw!.length / 5,
+        cuboids: boxes.length,
+        overlapping_box_pairs: overlapPairs,
+        valid: overlapPairs === 0,
+      });
+    }
+    const elapsedS = Math.max((performance.now() - t0) / 1000, 0.001);
+    const validFrames = perFrame.filter((p) => p.valid).length;
+    const report = {
+      generator: 'LiDARSynthV Studio (CVAT export)',
+      format: cvatFormat,
+      rain_mm_h: weather.rainMmH,
+      frames: uploaded.length,
+      valid_frames: validFrames,
+      valid_rate: Number((validFrames / Math.max(uploaded.length, 1)).toFixed(3)),
+      elapsed_s: Number(elapsedS.toFixed(2)),
+      scenes_per_hour: Number(((uploaded.length / elapsedS) * 3600).toFixed(1)),
+      note: 'valid = no two cuboids overlap in bird-eye view',
+      per_frame: perFrame,
+    };
+    setDatasetBusy(t('Packing .zip…', 'Đang đóng gói .zip…'));
+    await tick();
+    const zip = buildDatasetZip(cvatFormat, cvatFrames, { pointFormat: cvatPointFormat, report });
+    downloadBlob(
+      new Blob([zip.buffer as ArrayBuffer], { type: 'application/zip' }),
+      `${safeName(cvatName.trim() || `lidarsynthv_cvat_${cvatFormat}_${uploaded.length}frames`)}.zip`,
+    );
+    setDatasetBusy('');
+    setDatasetMsg(
+      t(
+        `CVAT export: ${uploaded.length} frames · valid ${validFrames}/${uploaded.length} · ${report.scenes_per_hour} scenes/h`,
+        `Xuất CVAT: ${uploaded.length} frame · hợp lệ ${validFrames}/${uploaded.length} · ${report.scenes_per_hour} scene/giờ`,
+      ),
+    );
+  }, [annoStore, cvatFormat, cvatName, cvatPointFormat, t, uploaded, weather]);
+
   const removeFrame = useCallback(
     (id: string) => {
       setUploaded((u) => u.filter((f) => f.id !== id));
@@ -385,6 +453,75 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
 
   return (
     <div className="h-screen w-screen flex flex-col bg-[#121619] text-slate-100 overflow-hidden select-none">
+      {cvatDialog && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60" onClick={() => setCvatDialog(false)}>
+          <div
+            className="w-[440px] max-w-[92vw] rounded-md bg-[#1a1f22] border border-[#343a3f] p-5 text-sm text-slate-200 shadow-xl select-text"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between mb-4">
+              <span className="font-semibold text-white">
+                {t(`Export ${uploaded.length} frame(s) as a CVAT dataset`, `Xuất ${uploaded.length} frame thành dataset CVAT`)}
+              </span>
+              <button onClick={() => setCvatDialog(false)} className="text-[#a2a9b0] hover:text-white cursor-pointer">
+                ✕
+              </button>
+            </div>
+            <label className="block text-xs mb-1">
+              <span className="text-red-400">*</span> Export format
+            </label>
+            <select
+              value={cvatFormat}
+              onChange={(e) => setCvatFormat(e.target.value as CvatDatasetFormat)}
+              className="w-full mb-1 px-2 py-1.5 rounded-sm bg-[#121619] border border-[#343a3f] text-xs text-white"
+            >
+              {CVAT_DATASET_FORMATS.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.label}
+                </option>
+              ))}
+            </select>
+            <p className="text-[10px] text-[#a2a9b0] mb-3">{CVAT_DATASET_FORMATS.find((f) => f.id === cvatFormat)?.note}</p>
+            <label className="block text-xs mb-1">{t('Point cloud file', 'File point cloud')}</label>
+            <select
+              value={cvatFormat === 'kitti_raw' ? cvatPointFormat : 'pcd'}
+              disabled={cvatFormat !== 'kitti_raw'}
+              onChange={(e) => setCvatPointFormat(e.target.value as CvatPointFormat)}
+              className="w-full mb-3 px-2 py-1.5 rounded-sm bg-[#121619] border border-[#343a3f] text-xs text-white disabled:opacity-50"
+            >
+              <option value="pcd">.pcd</option>
+              <option value="bin">.bin</option>
+            </select>
+            <label className="block text-xs mb-1">Custom name</label>
+            <div className="flex items-center gap-2 mb-5">
+              <input
+                value={cvatName}
+                onChange={(e) => setCvatName(e.target.value)}
+                placeholder="Custom name for a dataset"
+                className="flex-1 px-2 py-1.5 rounded-sm bg-[#121619] border border-[#343a3f] text-xs text-white"
+              />
+              <span className="text-xs text-[#a2a9b0]">.zip</span>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => setCvatDialog(false)}
+                className="px-3 py-1.5 rounded-sm bg-[#21272a] border border-[#343a3f] text-xs cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => {
+                  setCvatDialog(false);
+                  void exportCvat();
+                }}
+                className="px-4 py-1.5 rounded-sm bg-[#00E0FF] hover:bg-[#38e8ff] text-black font-semibold text-xs cursor-pointer"
+              >
+                OK
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {/* TOP CHROME BAR */}
       <header className="h-11 shrink-0 bg-[#121619] border-b border-[#343a3f] px-3 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -465,6 +602,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
                     onRemove={removeFrame}
                     onAutoLabelAll={autoLabelAll}
                     onExport={exportDataset}
+                    onExportCvat={() => setCvatDialog(true)}
                     busy={datasetBusy}
                     message={datasetMsg}
                   />
