@@ -12,7 +12,7 @@
  *   GET  /api/auth/me                                         -> 200 { user } | 401
  *   (disabled) GET /api/auth/providers                                  -> 200 { google: boolean }
  *   GET  /api/auth/google/start                               -> 302 to Google
- *   GET  /api/auth/google/callback                            -> 302 to /#/studio
+ *   GET  /api/auth/google/callback                            -> 302 to /studio (or /login?auth_error=)
  *
  * Sessions: a random token is sent to the browser in an HttpOnly cookie; only its
  * SHA-256 hash is stored in `sessions.token_hash`.
@@ -230,7 +230,7 @@ async function sendVerificationEmail(
   const origin = appOrigin(request, env);
   // The SPA reads ?verify= and asks the user to confirm with a POST, so link scanners
   // that prefetch URLs in emails cannot confirm the account on their own.
-  const link = `${origin}/?verify=${encodeURIComponent(token)}#/studio`;
+  const link = `${origin}/login?verify=${encodeURIComponent(token)}`;
 
   if (!env.RESEND_API_KEY) {
     if (!isLocalOrigin(origin)) return { ok: false, code: 'email_not_configured' };
@@ -461,8 +461,8 @@ function oauthCookie(request: Request, env: Env, value: string, maxAge: number):
 
 /** Back to the Studio; on failure the SPA reads ?auth_error= and shows a message. */
 function redirectToApp(request: Request, env: Env, errorCode?: string, cookies: string[] = []): Response {
-  const query = errorCode ? `?auth_error=${encodeURIComponent(errorCode)}` : '';
-  const headers = new Headers({ Location: `${appOrigin(request, env)}/${query}#/studio`, 'Cache-Control': 'no-store' });
+  const path = errorCode ? `/login?auth_error=${encodeURIComponent(errorCode)}` : '/studio';
+  const headers = new Headers({ Location: `${appOrigin(request, env)}${path}`, 'Cache-Control': 'no-store' });
   for (const c of cookies) headers.append('Set-Cookie', c);
   return new Response(null, { status: 302, headers });
 }

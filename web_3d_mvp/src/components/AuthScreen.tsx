@@ -4,7 +4,8 @@ import { AuthError, useAuth } from '../auth';
 import { LangToggle, useI18n } from '../i18n';
 import { ParticleHero } from './ParticleHero';
 
-type Mode = 'signin' | 'register';
+export type AuthMode = 'signin' | 'register';
+type Mode = AuthMode;
 /** form = sign-in/register form; sent = "check your inbox"; confirm = opened the emailed link. */
 type View = 'form' | 'sent' | 'confirm';
 type Theme = 'dark' | 'light';
@@ -12,6 +13,9 @@ type Theme = 'dark' | 'light';
 const THEME_KEY = 'lidarsynthv.authTheme';
 
 interface AuthScreenProps {
+  /** Driven by the URL: /login = signin, /register = register. */
+  mode: Mode;
+  onModeChange: (mode: Mode) => void;
   onBackLanding: () => void;
 }
 
@@ -65,10 +69,9 @@ const isTyping = (el: Element | null) =>
 // );
 
 /** Sign-in / register gate shown before the Studio when no session exists. */
-export const AuthScreen: React.FC<AuthScreenProps> = ({ onBackLanding }) => {
+export const AuthScreen: React.FC<AuthScreenProps> = ({ mode, onModeChange, onBackLanding }) => {
   const { t, toggleLang } = useI18n();
   const { login, register, verifyEmail, resendVerification } = useAuth();
-  const [mode, setMode] = useState<Mode>('signin');
   const [view, setView] = useState<View>('form');
   const [pendingEmail, setPendingEmail] = useState('');
   const [devVerifyUrl, setDevVerifyUrl] = useState<string | undefined>();
@@ -263,7 +266,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onBackLanding }) => {
 
   const backToSignIn = () => {
     setView('form');
-    setMode('signin');
+    onModeChange('signin');
     setErr('');
     setNotice('');
     if (pendingEmail) setEmail(pendingEmail);
@@ -285,7 +288,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onBackLanding }) => {
     params.delete('verify');
     params.delete('auth_error');
     const qs = params.toString();
-    window.history.replaceState(null, '', `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`);
+    window.history.replaceState(null, '', `${window.location.pathname}${qs ? `?${qs}` : ''}`);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -296,7 +299,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onBackLanding }) => {
   // };
 
   const switchMode = () => {
-    setMode((m) => (m === 'signin' ? 'register' : 'signin'));
+    onModeChange(mode === 'signin' ? 'register' : 'signin');
     setErr('');
   };
 

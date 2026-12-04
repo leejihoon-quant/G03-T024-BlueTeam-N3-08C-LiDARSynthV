@@ -11,6 +11,10 @@ export interface Box3D {
   source?: string;
   score?: number;
   false_positive?: boolean;
+  /** Track mode: same id on every frame the object spans (CVAT-style track). Absent = single-frame shape. */
+  track_id?: string;
+  /** Track mode: true where the annotator placed / edited the box, false where it is interpolated. */
+  keyframe?: boolean;
 }
 
 export interface WeatherParams {
@@ -40,7 +44,7 @@ export interface SceneManifest {
 export type ColorMode = 'cinema' | 'physics' | 'intensity' | 'height';
 export type DetectorView = 'compare' | 'e5' | 'e0' | 'e0_missed' | 'gt' | 'annotate' | 'none';
 export type CameraPreset = 'ego3d' | 'bev' | 'orbit' | 'flythrough';
-export type AppRoute = 'landing' | 'studio' | 'video';
+export type AppRoute = 'landing' | 'studio' | 'video' | 'login' | 'register';
 export type StudioTool = 'orbit' | 'place_motorbike' | 'place_pedestrian' | 'place_car' | 'draw_box';
 
 export interface PhysicsControls {
