@@ -16,11 +16,19 @@
  *
  * Sessions: a random token is sent to the browser in an HttpOnly cookie; only its
  * SHA-256 hash is stored in `sessions.token_hash`.
+ *
+ * Object Bank routes (/api/object-bank*, /api/admin/object-bank*) live in ./objectBank.ts.
  */
+
+import { handleObjectBank } from './objectBank';
 
 export interface Env {
   DB: D1Database;
   ASSETS: Fetcher;
+  /** Private R2 bucket `lidarsynthv-storage`: Object Bank BIN/WEBP files (object-bank/ prefix). */
+  R2_BUCKET?: R2Bucket;
+  /** Bearer token for the dataset importer (POST /api/admin/object-bank). Secret, >= 32 chars. */
+  OBJECT_BANK_SERVICE_TOKEN?: string;
   /** Google OAuth client (secrets: `wrangler secret put ...`, or .dev.vars locally). */
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
@@ -633,8 +641,18 @@ export default {
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
 
     const handler = ROUTES[`${request.method} ${url.pathname}`];
-    if (!handler) return error(404, 'not_found', 'Unknown API route.');
     try {
+      if (!handler && (url.pathname.startsWith('/api/object-bank') || url.pathname.startsWith('/api/admin/object-bank'))) {
+        const res = await handleObjectBank(request, env, {
+          getUser: async () => {
+            const u = await currentUser(env, request);
+            return u ? { id: u.id, role: u.role } : null;
+          },
+          readJson: () => readJson(request),
+        });
+        if (res) return res;
+      }
+      if (!handler) return error(404, 'not_found', 'Unknown API route.');
       return await handler(request, env);
     } catch (e) {
       console.error('API error', url.pathname, e);

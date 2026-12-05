@@ -18,6 +18,7 @@ import {
   Keyboard,
   Eraser,
   ArrowLeftRight,
+  Archive,
 } from 'lucide-react';
 import { LidarViewport, type PickHit } from './LidarViewport';
 import { ProjectionView, type ProjectionAxis } from './ProjectionView';
@@ -41,6 +42,7 @@ import {
 import { useI18n } from '../i18n';
 import { autoLabelSceneDetailed } from '../lib/autoLabel';
 import { boxToSource, type ForwardAxis } from '../lib/pointCloudIO';
+import { saveToObjectBank } from '../lib/objectBank';
 
 interface AnnotationWorkspaceProps {
   sceneId: string;
@@ -110,6 +112,7 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [locked, setLocked] = useState<Set<string>>(new Set());
   const [status, setStatus] = useState<string>('');
+  const [savingToBank, setSavingToBank] = useState(false);
   const [showKeys, setShowKeys] = useState(false);
   // Projection views: one can be maximised over the 3D viewport; the strip height is resizable
   const [maxView, setMaxView] = useState<ProjectionAxis | null>(null);
@@ -399,6 +402,20 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
     a.click();
     URL.revokeObjectURL(url);
   }, [annotations, forward, manifest, pointsBuffer, sceneId, weather]);
+
+  // Object Bank: store the selected cuboid's points as a private User Object (D1 + R2).
+  const saveSelectedToBank = useCallback(async () => {
+    if (!selected || !pointsBuffer || savingToBank) return;
+    setSavingToBank(true);
+    try {
+      const obj = await saveToObjectBank(pointsBuffer, selected, forward, `${selected.class} ${sceneId}/${selected.id}`);
+      setStatus(t(`Saved to Object Bank: ${obj.point_count} points`, `Đã lưu vào Object Bank: ${obj.point_count} điểm`));
+    } catch (e) {
+      setStatus(t(`Object Bank: ${(e as Error).message}`, `Object Bank: ${(e as Error).message}`));
+    } finally {
+      setSavingToBank(false);
+    }
+  }, [forward, pointsBuffer, savingToBank, sceneId, selected, t]);
 
   // Keyboard shortcuts (CVAT-like)
   useEffect(() => {
@@ -894,6 +911,15 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
                 </button>
                 <button className={`${actBtn} text-red-300`} onClick={deleteSelected} title="Del">
                   <Trash2 className="w-3 h-3" /> {t('Delete', 'Xoá')}
+                </button>
+                <button
+                  className={`${actBtn} col-span-2`}
+                  onClick={saveSelectedToBank}
+                  disabled={!pointsBuffer || savingToBank || (pointCounts.get(selected.id) ?? 0) === 0}
+                  title={t('Store the points of this cuboid in your Object Bank (private)', 'Lưu điểm trong cuboid vào Object Bank của bạn (riêng tư)')}
+                >
+                  <Archive className="w-3 h-3" />{' '}
+                  {savingToBank ? t('Saving…', 'Đang lưu…') : t('Save to Object Bank', 'Lưu vào Object Bank')}
                 </button>
               </div>
             </div>

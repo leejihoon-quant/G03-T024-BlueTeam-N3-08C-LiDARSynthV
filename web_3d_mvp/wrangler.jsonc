@@ -7,7 +7,9 @@
 		"directory": "./dist",
 		"binding": "ASSETS",
 		"not_found_handling": "single-page-application",
-		"run_worker_first": ["/api/*"]
+		"run_worker_first": [
+			"/api/*"
+		]
 	},
 	"d1_databases": [
 		{
@@ -15,6 +17,20 @@
 			"database_name": "lidarsynthv-db",
 			"database_id": "4b0e6bca-79f8-408a-910f-3131e56fefe4",
 			"migrations_dir": "migrations"
+		}
+	],
+	// Private bucket (no public access). Object Bank files live under the "object-bank/" prefix.
+	// Must exist before deploy: `npx wrangler r2 bucket create lidarsynthv-storage`.
+	// `wrangler dev` uses a local simulated bucket in .wrangler/state.
+	"r2_buckets": [
+		{
+			"binding": "R2_BUCKET",
+			"bucket_name": "lidarsynthv-storage"
+		},
+		{
+			"bucket_name": "lidarsynthv-storage",
+			"binding": "lidarsynthv_storage",
+			"remote": true
 		}
 	]
 }

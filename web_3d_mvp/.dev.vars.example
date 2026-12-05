@@ -12,3 +12,9 @@ EMAIL_FROM=LiDARSynthV <no-reply@your-domain.com>
 # Authorized redirect URI for local dev: http://localhost:5173/api/auth/google/callback
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
+
+# --- Object Bank dataset importer (scripts/import-object-bank.mjs) ---
+# Bearer token for POST /api/admin/object-bank. At least 32 random characters, e.g.
+#   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+# Production: `npx wrangler secret put OBJECT_BANK_SERVICE_TOKEN`. Leave empty to disable the token.
+OBJECT_BANK_SERVICE_TOKEN=
