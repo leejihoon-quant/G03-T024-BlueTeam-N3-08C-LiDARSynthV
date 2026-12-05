@@ -371,16 +371,16 @@ export const ProjectionView: React.FC<ProjectionViewProps> = ({
   const handle = 'fill-[#121619] stroke-white';
 
   const ctl =
-    'w-6 h-6 rounded-sm bg-[#121619]/90 border border-[#343a3f] text-[#a2a9b0] hover:text-white hover:border-[#00E0FF]/60 flex items-center justify-center cursor-pointer';
+    'w-6 h-6 rounded-sm bg-[#121619]/90 border border-[#343a3f] text-[#a2a9b0] hover:text-white hover:border-acc/60 flex items-center justify-center cursor-pointer';
 
   return (
     <div
       ref={wrapRef}
       className={`relative min-w-0 bg-black border rounded-sm overflow-hidden ${
-        maximized ? 'w-full h-full border-[#00E0FF]/50' : 'flex-1 border-[#343a3f]'
+        maximized ? 'w-full h-full border-acc/50' : 'flex-1 border-[#343a3f]'
       }`}
     >
-      <div className="absolute top-1 left-2 z-10 text-[10px] font-mono-tech uppercase tracking-wider text-[#a2a9b0] pointer-events-none">
+      <div className="absolute top-1 left-2 z-10 text-[11px] font-mono-tech text-[#a2a9b0] pointer-events-none">
         {title}
         {box && <span className="ml-2 text-[#697077] normal-case">{zoom < 0.1 ? (zoom * 100).toFixed(1) : Math.round(zoom * 100)}%</span>}
       </div>
@@ -408,7 +408,7 @@ export const ProjectionView: React.FC<ProjectionViewProps> = ({
         )}
       </div>
       {maximized && labels?.help && (
-        <div className="absolute bottom-1.5 left-2 z-10 text-[10px] font-mono-tech text-[#697077] pointer-events-none">{labels.help}</div>
+        <div className="absolute bottom-1.5 left-2 z-10 text-[11px] font-mono-tech text-[#697077] pointer-events-none">{labels.help}</div>
       )}
       {!box ? (
         <div className="h-full flex items-center justify-center text-[11px] font-mono-tech text-[#697077] px-4 text-center">
@@ -492,7 +492,7 @@ export const ProjectionView: React.FC<ProjectionViewProps> = ({
               {axis === 'top' && (
                 <>
                   <line x1={cx0} y1={y0} x2={cx0} y2={y0 - 16 * hs} stroke="white" strokeWidth={1} strokeDasharray="2 2" pointerEvents="none" />
-                  <circle cx={cx0} cy={y0 - 18 * hs} r={5 * hs} fill="#00E0FF" stroke="white" data-handle="rotate" style={{ cursor: 'grab' }} onPointerDown={begin({ kind: 'rotate' })} />
+                  <circle cx={cx0} cy={y0 - 18 * hs} r={5 * hs} fill="#62b6cc" stroke="#e6eef2" data-handle="rotate" style={{ cursor: 'grab' }} onPointerDown={begin({ kind: 'rotate' })} />
                 </>
               )}
             </>

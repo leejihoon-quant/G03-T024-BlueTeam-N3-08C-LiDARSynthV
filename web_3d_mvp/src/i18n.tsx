@@ -71,41 +71,6 @@ interface LangToggleProps {
   className?: string;
 }
 
-/**
- * Inline SVG flags (emoji flags render as plain "GB"/"VN" letters on Windows, so draw them).
- * `useId` keeps clip-path ids unique if several toggles are mounted at once.
- */
-const FlagUK: React.FC = () => {
-  const id = React.useId().replace(/:/g, '');
-  return (
-    <svg viewBox="0 0 60 30" className="w-4 h-[11px] rounded-[2px] shrink-0 ring-1 ring-black/15" aria-hidden="true">
-      <clipPath id={`${id}s`}>
-        <path d="M0,0 v30 h60 v-30 z" />
-      </clipPath>
-      <clipPath id={`${id}t`}>
-        <path d="M30,15 h30 v15 z v15 h-30 z h-30 v-15 z v-15 h30 z" />
-      </clipPath>
-      <g clipPath={`url(#${id}s)`}>
-        <path d="M0,0 v30 h60 v-30 z" fill="#012169" />
-        <path d="M0,0 L60,30 M60,0 L0,30" stroke="#fff" strokeWidth="6" />
-        <path d="M0,0 L60,30 M60,0 L0,30" clipPath={`url(#${id}t)`} stroke="#C8102E" strokeWidth="4" />
-        <path d="M30,0 v30 M0,15 h60" stroke="#fff" strokeWidth="10" />
-        <path d="M30,0 v30 M0,15 h60" stroke="#C8102E" strokeWidth="6" />
-      </g>
-    </svg>
-  );
-};
-
-const FlagVN: React.FC = () => (
-  <svg viewBox="0 0 30 20" className="w-4 h-[11px] rounded-[2px] shrink-0 ring-1 ring-black/15" aria-hidden="true">
-    <rect width="30" height="20" fill="#DA251D" />
-    <polygon
-      fill="#FFFF00"
-      points="15,4 16.35,8.15 20.71,8.15 17.18,10.71 18.53,14.85 15,12.29 11.47,14.85 12.82,10.71 9.29,8.15 13.65,8.15"
-    />
-  </svg>
-);
-
 /** Segmented EN | VI switch used in every top bar. */
 export const LangToggle: React.FC<LangToggleProps> = ({ variant = 'dark', className = '' }) => {
   const { lang, setLang } = useI18n();
@@ -123,7 +88,7 @@ export const LangToggle: React.FC<LangToggleProps> = ({ variant = 'dark', classN
     }
     if (variant === 'studio') {
       return active
-        ? 'bg-[#21272a] text-[#00E0FF] border border-[#343a3f]'
+        ? 'bg-[#21272a] text-acc border border-[#343a3f]'
         : 'text-[#a2a9b0] hover:text-white border border-transparent';
     }
     return active ? 'bg-white text-[#0A092F]' : 'text-white/80 hover:text-white';
@@ -144,9 +109,8 @@ export const LangToggle: React.FC<LangToggleProps> = ({ variant = 'dark', classN
           onClick={() => setLang(code)}
           aria-pressed={lang === code}
           title={code === 'en' ? 'English' : 'Tiếng Việt'}
-          className={`px-2 py-0.5 cursor-pointer transition-colors inline-flex items-center gap-1.5 ${radius} ${btn(lang === code)}`}
+          className={`px-2 py-0.5 cursor-pointer transition-colors inline-flex items-center ${radius} ${btn(lang === code)}`}
         >
-          {code === 'en' ? <FlagUK /> : <FlagVN />}
           {code.toUpperCase()}
         </button>
       ))}

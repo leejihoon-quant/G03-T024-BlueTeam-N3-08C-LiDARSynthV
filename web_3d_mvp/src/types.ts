@@ -15,6 +15,10 @@ export interface Box3D {
   track_id?: string;
   /** Track mode: true where the annotator placed / edited the box, false where it is interpolated. */
   keyframe?: boolean;
+  /** Inserted from the real-object bank: id of the bank object whose points this box carries. */
+  bank_id?: string;
+  /** Inserted object used left/right mirrored (its second real view angle). */
+  mirror?: boolean;
 }
 
 export interface WeatherParams {
