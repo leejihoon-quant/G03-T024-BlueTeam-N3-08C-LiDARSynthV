@@ -15,6 +15,8 @@ interface DatasetPanelProps {
   onExport: () => void;
   /** Opens the CVAT export dialog (Kitti Raw / Datumaro 3D / Sly Point Cloud). */
   onExportCvat?: () => void;
+  /** Downloads the labels used by all frames, in CVAT's "Raw" label-constructor format. */
+  onExportLabels?: () => void;
   busy: string;
   message: string;
 }
@@ -32,6 +34,7 @@ export const DatasetPanel: React.FC<DatasetPanelProps> = ({
   onAutoLabelAll,
   onExport,
   onExportCvat,
+  onExportLabels,
   busy,
   message,
 }) => {
@@ -153,6 +156,15 @@ export const DatasetPanel: React.FC<DatasetPanelProps> = ({
             className="w-full min-h-9 py-2 px-3 rounded-sm text-xs font-semibold bg-[#121619] hover:bg-[#1a2228] border border-[#00E0FF] text-[#00E0FF] flex items-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <PackageOpen className="w-4 h-4 shrink-0" /> <span>{t('Export for CVAT…', 'Xuất cho CVAT…')}</span>
+          </button>
+        )}
+        {onExportLabels && (
+          <button
+            onClick={onExportLabels}
+            disabled={!frames.length || !!busy}
+            className="w-full min-h-9 py-2 px-3 rounded-sm text-xs border border-[#343a3f] bg-[#121619] text-slate-100 hover:bg-[#1a2228] hover:border-[#00E0FF]/50 flex items-center gap-2 text-left cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <FileJson className="w-4 h-4 shrink-0" /> <span>{t('Export labels for CVAT Raw (.json)', 'Xuất nhãn cho CVAT Raw (.json)')}</span>
           </button>
         )}
       </div>

@@ -26,7 +26,7 @@ import {
 } from '../lib/pointCloudIO';
 import { LangToggle, useI18n } from '../i18n';
 import { useAuth } from '../auth';
-import { bevOverlap } from '../lib/geometry';
+import { bevOverlap, classColor } from '../lib/geometry';
 import { DEFAULT_AUTO_LABEL, autoLabelScene } from '../lib/autoLabel';
 import { applyFrameEdit, nextTrackId } from '../lib/tracks';
 import {
@@ -304,6 +304,21 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
       ),
     );
   }, [annoStore, t, uploaded, weather]);
+
+  /** Labels used by the boxes of ALL uploaded frames -> JSON for CVAT's "Raw" label constructor. */
+  const exportCvatLabels = useCallback(() => {
+    const names = new Set<string>();
+    for (const f of uploaded) for (const b of annoStore[f.id] ?? []) names.add(safeName(b.class || 'object'));
+    if (!names.size) {
+      setDatasetMsg(
+        t('No labelled boxes in any frame yet — import or auto-label first.', 'Chưa có box nào ở các frame — hãy import hoặc auto-label trước.'),
+      );
+      return;
+    }
+    const labels = [...names].sort().map((name) => ({ name, color: classColor(name), type: 'any', attributes: [] }));
+    downloadBlob(new Blob([JSON.stringify(labels, null, 2)], { type: 'application/json' }), 'cvat_labels.json');
+    setDatasetMsg(t(`Exported ${labels.length} labels: ${[...names].join(', ')}`, `Đã xuất ${labels.length} nhãn: ${[...names].join(', ')}`));
+  }, [annoStore, t, uploaded]);
 
   /** All uploaded frames -> one multi-frame CVAT zip (rain simulated, cuboids as labelled). */
   const exportCvat = useCallback(async () => {
@@ -603,6 +618,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
                     onAutoLabelAll={autoLabelAll}
                     onExport={exportDataset}
                     onExportCvat={() => setCvatDialog(true)}
+                    onExportLabels={exportCvatLabels}
                     busy={datasetBusy}
                     message={datasetMsg}
                   />
