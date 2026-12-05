@@ -48,6 +48,9 @@ export const DatasetPanel: React.FC<DatasetPanelProps> = ({
 
   const btn =
     'py-1.5 px-2 rounded-sm text-[11px] font-mono-tech border border-[#343a3f] bg-[#121619] text-slate-200 hover:bg-[#1a2228] flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed';
+  // Full-width, left-aligned action buttons (one per row, text may wrap inside the button).
+  const actionBtn =
+    'w-full min-h-9 py-2 px-3 rounded-sm text-xs border border-[#343a3f] bg-[#121619] text-slate-100 hover:bg-[#1a2228] hover:border-[#00E0FF]/50 flex items-center gap-2 text-left cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed';
   const totalLabels = frames.reduce((a, f) => a + (labelCounts[f.id] ?? 0), 0);
 
   return (
@@ -117,27 +120,39 @@ export const DatasetPanel: React.FC<DatasetPanelProps> = ({
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-1.5">
-        <button className={btn} onClick={() => labelRef.current?.click()} disabled={!activeId || !!busy}>
-          <FileJson className="w-3.5 h-3.5" /> {t('Import labels for this frame', 'Nhập label cho frame này')}
+      {!frames.length && (
+        <div className="text-[10px] font-mono-tech text-[#a2a9b0] text-center py-1">
+          {t('Upload point clouds to unlock the actions below', 'Tải point cloud lên để dùng các nút bên dưới')}
+        </div>
+      )}
+
+      <div className="space-y-1.5">
+        <div className="text-[10px] font-mono-tech uppercase tracking-wider text-[#a2a9b0]">{t('Labels', 'Nhãn')}</div>
+        <button className={actionBtn} onClick={() => labelRef.current?.click()} disabled={!activeId || !!busy}>
+          <FileJson className="w-4 h-4 shrink-0" /> <span>{t('Import labels for this frame', 'Nhập label cho frame này')}</span>
         </button>
-        <button className={btn} onClick={onAutoLabelAll} disabled={!frames.length || !!busy}>
-          <Sparkles className="w-3.5 h-3.5 text-[#00FF66]" /> {t('Auto-label all frames', 'Auto-label toàn bộ frame')}
+        <button className={actionBtn} onClick={onAutoLabelAll} disabled={!frames.length || !!busy}>
+          <Sparkles className="w-4 h-4 shrink-0 text-[#00FF66]" />{' '}
+          <span>{t('Auto-label all frames', 'Auto-label toàn bộ frame')}</span>
         </button>
+      </div>
+
+      <div className="space-y-1.5">
+        <div className="text-[10px] font-mono-tech uppercase tracking-wider text-[#a2a9b0]">{t('Export', 'Xuất dữ liệu')}</div>
         <button
           onClick={onExport}
           disabled={!frames.length || !!busy}
-          className="py-1.5 px-2 rounded-sm text-[11px] font-semibold bg-[#00E0FF] hover:bg-[#38e8ff] text-black flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+          className="w-full min-h-9 py-2 px-3 rounded-sm text-xs font-semibold bg-[#00E0FF] hover:bg-[#38e8ff] text-black flex items-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
         >
-          <PackageOpen className="w-3.5 h-3.5" /> {t('Export rainy dataset (.zip)', 'Xuất dataset mưa (.zip)')}
+          <PackageOpen className="w-4 h-4 shrink-0" /> <span>{t('Export rainy dataset (.zip)', 'Xuất dataset mưa (.zip)')}</span>
         </button>
         {onExportCvat && (
           <button
             onClick={onExportCvat}
             disabled={!frames.length || !!busy}
-            className="col-span-2 py-1.5 px-2 rounded-sm text-[11px] font-semibold bg-[#21272a] hover:bg-[#2c3438] border border-[#00E0FF] text-[#00E0FF] flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            className="w-full min-h-9 py-2 px-3 rounded-sm text-xs font-semibold bg-[#121619] hover:bg-[#1a2228] border border-[#00E0FF] text-[#00E0FF] flex items-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
           >
-            <PackageOpen className="w-3.5 h-3.5" /> {t('Export for CVAT…', 'Xuất cho CVAT…')}
+            <PackageOpen className="w-4 h-4 shrink-0" /> <span>{t('Export for CVAT…', 'Xuất cho CVAT…')}</span>
           </button>
         )}
       </div>
