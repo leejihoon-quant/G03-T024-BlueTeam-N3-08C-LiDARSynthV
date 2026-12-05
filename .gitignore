@@ -20,3 +20,7 @@ venv/
 *.zip
 /data/
 /checkpoints/
+
+# Local dev (wrangler): secrets and local D1 state
+.dev.vars
+.wrangler/

@@ -1,5 +1,15 @@
 @import "tailwindcss";
 
+/* Studio accents: a calmer steel cyan for chrome, a deep teal fill for primary actions,
+   sage and amber as secondary signals. The neon #00e0ff stays on the landing page only. */
+@theme {
+  --color-acc: #62b6cc;
+  --color-acc-fill: #1e7088;
+  --color-acc-fill-hi: #24829d;
+  --color-ok: #6cc495;
+  --color-warn: #e3b55c;
+}
+
 :root {
   /* Wayve.ai Editorial Landing Tokens */
   --wayve-bg: #ffffff;
@@ -42,6 +52,19 @@ html[lang='vi'] .font-editorial {
 }
 
 .font-mono-tech {
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+}
+
+/* Studio: one UI sans like CVAT / Foxglove / Figma (Inter, then the OS UI font), tabular figures so
+   coordinates and counts line up; monospace stays only for code-like values (.font-code). */
+.studio-ui,
+.studio-ui .font-mono-tech {
+  font-family: 'Inter', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, 'Helvetica Neue', Arial, sans-serif;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'cv11', 'ss01';
+  letter-spacing: 0;
+}
+.studio-ui .font-code {
   font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
 }
 

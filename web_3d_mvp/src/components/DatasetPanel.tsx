@@ -1,6 +1,7 @@
 import React, { useRef } from 'react';
 import { Upload, FolderUp, Sparkles, PackageOpen, X, FileJson } from 'lucide-react';
 import type { UploadedFrame } from '../lib/pointCloudIO';
+import { EXPORT_FORMATS, type ExportFormat } from '../lib/exportFormats';
 import { useI18n } from '../i18n';
 
 interface DatasetPanelProps {
@@ -13,6 +14,8 @@ interface DatasetPanelProps {
   onRemove: (id: string) => void;
   onAutoLabelAll: () => void;
   onExport: () => void;
+  exportFormat: ExportFormat;
+  onExportFormat: (f: ExportFormat) => void;
   busy: string;
   message: string;
 }
@@ -29,10 +32,12 @@ export const DatasetPanel: React.FC<DatasetPanelProps> = ({
   onRemove,
   onAutoLabelAll,
   onExport,
+  exportFormat,
+  onExportFormat,
   busy,
   message,
 }) => {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const fileRef = useRef<HTMLInputElement>(null);
   const dirRef = useRef<HTMLInputElement>(null);
   const labelRef = useRef<HTMLInputElement>(null);
@@ -48,12 +53,12 @@ export const DatasetPanel: React.FC<DatasetPanelProps> = ({
   const totalLabels = frames.reduce((a, f) => a + (labelCounts[f.id] ?? 0), 0);
 
   return (
-    <div className="p-3 rounded-sm bg-[#21272a] border border-[#00E0FF]/40 space-y-2.5">
+    <div className="p-3 rounded-sm bg-[#21272a] border border-acc/40 space-y-2.5">
       <div className="flex items-center justify-between">
-        <span className="text-[10px] font-mono-tech uppercase tracking-wider text-[#00E0FF]">
-          {t('Your Dataset', 'Dataset của bạn')} ({frames.length})
+        <span className="text-[11px] font-mono-tech text-acc">
+          {t('Your dataset', 'Dataset của bạn')} ({frames.length})
         </span>
-        <span className="text-[10px] font-mono-tech text-[#a2a9b0]">
+        <span className="text-[11px] font-mono-tech text-[#a2a9b0]">
           {totalLabels} {t('cuboids', 'cuboid')}
         </span>
       </div>
@@ -71,10 +76,10 @@ export const DatasetPanel: React.FC<DatasetPanelProps> = ({
 
       <div className="grid grid-cols-2 gap-1.5">
         <button className={btn} onClick={() => fileRef.current?.click()} disabled={!!busy}>
-          <Upload className="w-3.5 h-3.5 text-[#00E0FF]" /> {t('Files', 'Chọn file')}
+          <Upload className="w-3.5 h-3.5 text-acc" /> {t('Files', 'Chọn file')}
         </button>
         <button className={btn} onClick={() => dirRef.current?.click()} disabled={!!busy}>
-          <FolderUp className="w-3.5 h-3.5 text-[#00E0FF]" /> {t('Folder', 'Thư mục')}
+          <FolderUp className="w-3.5 h-3.5 text-acc" /> {t('Folder', 'Thư mục')}
         </button>
       </div>
       {frames.length > 0 && (
@@ -87,17 +92,17 @@ export const DatasetPanel: React.FC<DatasetPanelProps> = ({
                 key={f.id}
                 onClick={() => onSelect(f.id)}
                 className={`px-2 py-1.5 rounded-sm border cursor-pointer flex items-center gap-2 ${
-                  sel ? 'bg-[#121619] border-[#00E0FF]/70 text-white' : 'bg-[#171c20] border-[#343a3f]/60 text-[#a2a9b0] hover:text-white'
+                  sel ? 'bg-[#121619] border-acc/70 text-white' : 'bg-[#171c20] border-[#343a3f]/60 text-[#a2a9b0] hover:text-white'
                 }`}
               >
-                <span className="text-[10px] font-mono-tech text-[#697077] w-5">{i + 1}</span>
+                <span className="text-[11px] font-mono-tech text-[#697077] w-5">{i + 1}</span>
                 <div className="flex-1 min-w-0">
                   <div className="text-[11px] font-medium truncate">{f.name}</div>
-                  <div className="text-[9px] font-mono-tech text-[#697077] truncate">
+                  <div className="text-[11px] font-mono-tech text-[#697077] truncate">
                     {f.numPoints.toLocaleString()} pts · {f.format}
                   </div>
                 </div>
-                <span className={`text-[10px] font-mono-tech ${n ? 'text-amber-300' : 'text-[#697077]'}`}>{n} ▣</span>
+                <span className={`text-[11px] font-mono-tech ${n ? 'text-amber-300' : 'text-[#697077]'}`}>{n} ▣</span>
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
@@ -119,18 +124,36 @@ export const DatasetPanel: React.FC<DatasetPanelProps> = ({
           <FileJson className="w-3.5 h-3.5" /> {t('Import labels for this frame', 'Nhập label cho frame này')}
         </button>
         <button className={btn} onClick={onAutoLabelAll} disabled={!frames.length || !!busy}>
-          <Sparkles className="w-3.5 h-3.5 text-[#00FF66]" /> {t('Auto-label all frames', 'Auto-label toàn bộ frame')}
+          <Sparkles className="w-3.5 h-3.5 text-ok" /> {t('Auto-label all frames', 'Auto-label toàn bộ frame')}
         </button>
+        <label className="flex items-center gap-2 text-[11px] text-[#a2a9b0]">
+          <span className="shrink-0">{t('Format', 'Định dạng')}</span>
+          <select
+            value={exportFormat}
+            onChange={(e) => onExportFormat(e.target.value as ExportFormat)}
+            className="flex-1 min-w-0 py-1 px-1.5 rounded-sm bg-[#121619] border border-[#343a3f] text-slate-200 text-[11px] cursor-pointer focus-visible:outline focus-visible:outline-1 focus-visible:outline-acc"
+            title={EXPORT_FORMATS.find((x) => x.id === exportFormat)?.[lang === 'vi' ? 'hintVi' : 'hint']}
+          >
+            {EXPORT_FORMATS.map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <p className="text-[11px] text-[#697077] leading-snug -mt-0.5">
+          {EXPORT_FORMATS.find((x) => x.id === exportFormat)?.[lang === 'vi' ? 'hintVi' : 'hint']}
+        </p>
         <button
           onClick={onExport}
           disabled={!frames.length || !!busy}
-          className="py-1.5 px-2 rounded-sm text-[11px] font-semibold bg-[#00E0FF] hover:bg-[#38e8ff] text-black flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+          className="py-1.5 px-2 rounded-sm text-[11px] font-semibold bg-acc-fill hover:bg-acc-fill-hi text-white flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
         >
           <PackageOpen className="w-3.5 h-3.5" /> {t('Export rainy dataset (.zip)', 'Xuất dataset mưa (.zip)')}
         </button>
       </div>
       {(busy || message) && (
-        <div className={`text-[10px] font-mono-tech leading-relaxed ${busy ? 'text-[#00E0FF]' : 'text-[#00FF66]'}`}>{busy || message}</div>
+        <div className={`text-[11px] font-mono-tech leading-relaxed ${busy ? 'text-acc' : 'text-ok'}`}>{busy || message}</div>
       )}
     </div>
   );

@@ -7,16 +7,15 @@
  *  - Near-field raindrop backscatter returns
  *  - Tire spray plumes behind vehicles
  *  - Sensor max-range cut
- *  - Inserted objects: ray-cast returns + range-image occlusion of the background
+ *  - Inserted objects: real returns from the object bank + range-image (z-buffer) occlusion, both ways
  */
 import type { Box3D, ColorMode } from '../types';
+import { bankPointsWorld } from './objectBank';
 import {
   STRIDE,
   getGround,
   hash01,
   isEgoPoint,
-  makeOcclusionTester,
-  raycastObjectPoints,
   localDeltaToWorld,
 } from './geometry';
 
@@ -64,6 +63,8 @@ export function halfPowerRange(w: WeatherSim): number {
 }
 
 export interface CloudStats {
+  /** Per inserted box: bank returns before, and returns left after occlusion and weather. */
+  perInserted: Record<string, { raw: number; kept: number }>;
   raw: number;
   kept: number;
   droppedWeather: number;
@@ -95,13 +96,44 @@ interface BuildArgs {
 
 const C_BACKSCATTER = [0.957, 0.247, 0.369]; // #f43f5e
 const C_SPRAY = [0.753, 0.518, 0.988]; // #c084fc
-const C_INSERTED = [0, 1, 0.4]; // #00ff66
+const C_INSERTED = [0.42, 0.77, 0.58]; // #6cc495, the studio's sage
 
 export function buildCloud({ buf, colorMode, weather: w, inserted, sprayBoxes, emitRaw }: BuildArgs): CloudResult {
   const ground = getGround(buf);
   const alpha = extinction(w);
   const base = Math.floor(buf.length / STRIDE);
-  const occ = makeOcclusionTester(inserted);
+  // Range-image z-buffer for inserted objects (HDL-32E-like: 0.33° azimuth, 32 rings from -30.67° at 1.333°).
+  // A scene return is removed when an inserted object is in front of it on the same laser ray, and an
+  // inserted return is removed when the scene (or another inserted object) is in front of it.
+  const pix = (x: number, y: number, z: number, d: number) => {
+    const u = Math.floor(((Math.atan2(y, x) + Math.PI) * 180) / Math.PI / 0.33);
+    const v = Math.round(((Math.asin(Math.max(-1, Math.min(1, z / d))) * 180) / Math.PI + 30.67) / 1.333);
+    return v * 4096 + u;
+  };
+  const insPts = inserted.map((b) => bankPointsWorld(b));
+  const insNear = new Map<number, number>();
+  insPts.forEach((pts) => {
+    for (let k = 0; k < pts.length; k += STRIDE) {
+      const d = Math.hypot(pts[k], pts[k + 1], pts[k + 2]);
+      const key = pix(pts[k], pts[k + 1], pts[k + 2], d);
+      const cur = insNear.get(key);
+      if (cur === undefined || d < cur) insNear.set(key, d);
+    }
+  });
+  const sceneNear = new Map<number, number>();
+  if (insNear.size) {
+    for (let i = 0; i < base; i++) {
+      const x = buf[i * STRIDE];
+      const y = buf[i * STRIDE + 1];
+      const z = buf[i * STRIDE + 2];
+      const d = Math.hypot(x, y, z);
+      const key = pix(x, y, z, d);
+      if (!insNear.has(key)) continue;
+      const cur = sceneNear.get(key);
+      if (cur === undefined || d < cur) sceneNear.set(key, d);
+    }
+  }
+  const OCC_EPS = 0.3; // metres: returns closer than this on one ray are the same surface
   const rainWet = Math.min(1, w.rainMmH / 30);
 
   const pos: number[] = [];
@@ -118,6 +150,7 @@ export function buildCloud({ buf, colorMode, weather: w, inserted, sprayBoxes, e
     backscatter: 0,
     spray: 0,
     inserted: 0,
+    perInserted: {},
   };
 
   const push = (x: number, y: number, z: number, r: number, g: number, b: number, intensity: number, label: number) => {
@@ -180,7 +213,8 @@ export function buildCloud({ buf, colorMode, weather: w, inserted, sprayBoxes, e
       }
       intensity *= 1 - 0.5 * w.wetRoad;
     }
-    if (occ.occludes(x, y, z)) {
+    const near = insNear.size ? insNear.get(pix(x, y, z, d)) : undefined;
+    if (near !== undefined && near < d - OCC_EPS) {
       stats.occluded++;
       continue;
     }
@@ -189,15 +223,23 @@ export function buildCloud({ buf, colorMode, weather: w, inserted, sprayBoxes, e
     stats.kept++;
   }
 
-  // 2) Inserted objects (ray-cast, so only sensor-facing surfaces get points)
-  for (const box of inserted) {
-    const pts = raycastObjectPoints(box);
+  // 2) Inserted objects: real returns from the bank, z-buffered against the scene and each other
+  for (let bi = 0; bi < inserted.length; bi++) {
+    const box = inserted[bi];
+    const pts = insPts[bi];
     const n = pts.length / STRIDE;
+    const tally = (stats.perInserted[box.id] = { raw: n, kept: 0 });
     for (let k = 0; k < n; k++) {
       const x = pts[k * STRIDE];
       const y = pts[k * STRIDE + 1];
       const z = pts[k * STRIDE + 2];
       const d = Math.hypot(x, y, z);
+      const key = pix(x, y, z, d);
+      const sn = sceneNear.get(key);
+      if ((sn !== undefined && sn < d - OCC_EPS) || (insNear.get(key) ?? d) < d - OCC_EPS) {
+        stats.occluded++;
+        continue;
+      }
       if (alpha > 0 && hash01(k * 13 + box.cx * 7) < (1 - Math.exp(-2 * alpha * d)) * 0.85) continue;
       const c =
         colorMode === 'cinema' || colorMode === 'physics'
@@ -205,6 +247,7 @@ export function buildCloud({ buf, colorMode, weather: w, inserted, sprayBoxes, e
           : colorFor(z, ground.at(x, y), pts[k * STRIDE + 3], false);
       push(x, y, z, c[0], c[1], c[2], pts[k * STRIDE + 3] * (alpha > 0 ? Math.exp(-2 * alpha * d) : 1), 2);
       stats.inserted++;
+      tally.kept++;
     }
   }
 

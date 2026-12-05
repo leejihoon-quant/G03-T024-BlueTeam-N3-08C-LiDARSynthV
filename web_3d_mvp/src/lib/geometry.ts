@@ -34,13 +34,13 @@ export const CLASS_PRIORS: Record<ObjClass, ClassPrior> = {
   pedestrian: { l: 0.7, w: 0.7, h: 1.75, minH: 1.0, maxH: 2.1 },
 };
 
-/** Studio palette per class (existing cyan / emerald / amber accents + two extras). */
+/** Studio palette per class: muted, evenly weighted hues that read on the dark chrome without glowing. */
 export const CLASS_COLORS: Record<ObjClass, string> = {
-  car: '#00E0FF',
-  truck: '#A78BFA',
-  motorbike: '#00FF66',
-  bicycle: '#F472B6',
-  pedestrian: '#FBBF24',
+  car: '#5AB4D6',
+  truck: '#9D8CE0',
+  motorbike: '#6CC495',
+  bicycle: '#E08BB0',
+  pedestrian: '#E3B55C',
 };
 
 export function classColor(cls: string): string {

@@ -21,6 +21,8 @@ interface LidarViewportProps {
   predE0: Box3D[];
   predE5: Box3D[];
   extraBoxes: Box3D[];
+  /** Insert tool: draw the target range as a ring on the ground (m). */
+  rangeRing?: number | null;
   colorMode: ColorMode;
   detectorView: DetectorView;
   cameraPreset: CameraPreset;
@@ -60,6 +62,7 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
   predE0,
   predE5,
   extraBoxes,
+  rangeRing = null,
   colorMode,
   detectorView,
   cameraPreset,
@@ -185,8 +188,8 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
       // Ego vehicle at its real footprint/orientation in the sensor frame (y forward)
       const egoGroup = new THREE.Group();
       const egoBody = new THREE.BoxGeometry(EGO_BOX.dx, EGO_BOX.dz, EGO_BOX.dy);
-      const egoWireMat = new THREE.LineBasicMaterial({ color: 0x00e0ff });
-      const egoFillMat = new THREE.MeshBasicMaterial({ color: 0x00e0ff, transparent: true, opacity: 0.14, depthWrite: false });
+      const egoWireMat = new THREE.LineBasicMaterial({ color: 0x5fb4c9 });
+      const egoFillMat = new THREE.MeshBasicMaterial({ color: 0x5fb4c9, transparent: true, opacity: 0.14, depthWrite: false });
       egoGroup.add(new THREE.LineSegments(new THREE.EdgesGeometry(egoBody), egoWireMat), new THREE.Mesh(egoBody, egoFillMat));
       const [ex, ey, ez] = lidarToThree(EGO_BOX.cx, EGO_BOX.cy, EGO_BOX.cz);
       egoGroup.position.set(ex, ey, ez);
@@ -196,7 +199,7 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
 
       const beacon = new THREE.Mesh(
         new THREE.SphereGeometry(0.16, 16, 16),
-        new THREE.MeshBasicMaterial({ color: 0x00ff66 }),
+        new THREE.MeshBasicMaterial({ color: 0x6cc495 }),
       );
       beacon.position.set(0, 0.06, 0);
       scene.add(beacon);
@@ -345,7 +348,7 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
   useEffect(() => {
     const mats = egoMatsRef.current;
     if (!mats) return;
-    const c = detectorView === 'annotate' ? 0x697077 : 0x00e0ff;
+    const c = detectorView === 'annotate' ? 0x697077 : 0x5fb4c9;
     mats[0].color.setHex(c);
     mats[1].color.setHex(c);
   }, [detectorView, showEgoCar]);
@@ -396,6 +399,31 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
     ctrl.update();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusKey]);
+
+  // Insert tool: target-range ring following the ground
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene || !rangeRing) return;
+    const g = pointsBuffer ? getGround(pointsBuffer) : null;
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i <= 180; i++) {
+      const a = (i / 180) * Math.PI * 2;
+      const x = rangeRing * Math.cos(a);
+      const y = rangeRing * Math.sin(a);
+      pts.push(new THREE.Vector3(x, (g ? g.at(x, y) : -1.8) + 0.05, -y));
+    }
+    const ring = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(pts),
+      new THREE.LineDashedMaterial({ color: 0xe3b55c, dashSize: 0.6, gapSize: 0.4, transparent: true, opacity: 0.9 }),
+    );
+    ring.computeLineDistances();
+    scene.add(ring);
+    return () => {
+      scene.remove(ring);
+      ring.geometry.dispose();
+      (ring.material as THREE.Material).dispose();
+    };
+  }, [rangeRing, pointsBuffer]);
 
   // Point cloud with weather simulation + inserted objects
   useEffect(() => {

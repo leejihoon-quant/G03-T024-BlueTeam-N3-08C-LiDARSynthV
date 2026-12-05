@@ -29,6 +29,8 @@ import { useAuth } from '../auth';
 import { bevOverlap } from '../lib/geometry';
 import { DEFAULT_AUTO_LABEL, autoLabelScene } from '../lib/autoLabel';
 import { applyFrameEdit, nextTrackId } from '../lib/tracks';
+import { getObjectBank } from '../lib/objectBank';
+import { CLASS_NAMES_FOR_CONFIG, datasetFiles, type ExportFormat, type FrameExport } from '../lib/exportFormats';
 import {
   buildCloud,
   DEFAULT_WEATHER,
@@ -83,6 +85,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('ego3d');
   const [pointSize, setPointSize] = useState<number>(0.16);
   const [weather, setWeather] = useState<WeatherSim>({ ...DEFAULT_WEATHER, spray: true, animateRain: true });
+  const [exportFormat, setExportFormat] = useState<ExportFormat>('openpcdet');
   const [autoPlayScenes, setAutoPlayScenes] = useState<boolean>(false);
   const [annoStore, setAnnoStore] = useState<Record<string, Box3D[]>>({});
 
@@ -221,15 +224,25 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
   }, [annoStore, autoThreshold, t, uploaded]);
 
   const exportDataset = useCallback(async () => {
-    const files: { path: string; data: Uint8Array | string }[] = [];
+    const exports: FrameExport[] = [];
+    let droppedLabels = 0;
     const frames: unknown[] = [];
     for (let i = 0; i < uploaded.length; i++) {
       const f = uploaded[i];
       setDatasetBusy(t(`Simulating rain ${i + 1}/${uploaded.length}: ${f.name}`, `Đang mô phỏng mưa ${i + 1}/${uploaded.length}: ${f.name}`));
       await tick();
-      const boxes = annoStore[f.id] ?? [];
-      const sim = buildCloud({ buf: f.buffer, colorMode: 'cinema', weather, inserted: [], sprayBoxes: boxes, emitRaw: true });
-      files.push({ path: `velodyne_rain/${f.name}.bin`, data: toSourceBin(sim.raw!, f.forward) });
+      const allBoxes = annoStore[f.id] ?? [];
+      const sim = buildCloud({ buf: f.buffer, colorMode: 'cinema', weather, inserted: allBoxes.filter((b) => b.bank_id), sprayBoxes: allBoxes, emitRaw: true });
+      // An inserted object that kept no return after occlusion and weather is not in the frame: no label.
+      // The others are graded by the share of their returns that survived (KITTI "occluded" 0/1/2).
+      const per = sim.stats.perInserted;
+      const boxes = allBoxes.filter((b) => !b.bank_id || (per[b.id]?.kept ?? 0) > 0);
+      const occlusion: Record<string, number> = {};
+      boxes.forEach((b) => {
+        const p = per[b.id];
+        if (p) occlusion[b.id] = p.kept / Math.max(1, p.raw) >= 0.8 ? 0 : p.kept / Math.max(1, p.raw) >= 0.4 ? 1 : 2;
+      });
+      droppedLabels += allBoxes.length - boxes.length;
       const objects = boxes.map((b) => {
         const s = boxToSource(b, f.forward);
         return {
@@ -242,15 +255,21 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
           score: s.score ?? null,
           track_id: s.track_id ?? null,
           keyframe: s.track_id ? !!s.keyframe : null,
+          bank_id: s.bank_id ?? null,
+          mirror: s.mirror ?? null,
+          points_bank: per[b.id]?.raw ?? null,
+          points_after_sim: per[b.id]?.kept ?? null,
+          occlusion_level: occlusion[b.id] ?? null,
         };
       });
-      files.push({
-        path: `labels/${f.name}.json`,
-        data: JSON.stringify(
-          { format: 'LiDARSynthV-cuboid-v1', frame: f.name, forward_axis: f.forward, weather, objects },
-          null,
-          2,
-        ),
+      exports.push({
+        name: f.name,
+        forward: f.forward,
+        raw: sim.raw!,
+        boxes,
+        occlusion,
+        nativeBin: toSourceBin(sim.raw!, f.forward),
+        nativeLabel: { format: 'LiDARSynthV-cuboid-v1', frame: f.name, forward_axis: f.forward, weather, objects },
       });
       frames.push({
         frame: f.name,
@@ -264,8 +283,12 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
         backscatter_added: sim.stats.backscatter,
         spray_added: sim.stats.spray,
         cuboids: boxes.length,
+        inserted_objects: boxes.filter((b) => b.bank_id).length,
+        inserted_points: sim.stats.inserted,
+        occluded_points: sim.stats.occluded,
       });
     }
+    const files = datasetFiles(exportFormat, exports);
     files.unshift({
       path: 'manifest.json',
       data: JSON.stringify(
@@ -273,8 +296,22 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
           generator: 'LiDARSynthV Studio',
           created: new Date().toISOString(),
           weather,
-          point_format: 'float32 × 5: x, y, z, intensity (0..1), label (0 scene · 2 inserted · 3 rain backscatter · 4 tire spray)',
-          coordinate_system: 'Each frame keeps the axes of its source file (see labels/*.json forward_axis); metres; yaw in radians CCW from +x',
+          object_bank: getObjectBank()
+            ? { source: getObjectBank()!.source, objects: getObjectBank()!.objects.length, demo_only: getObjectBank()!.demo_only }
+            : null,
+          export_format: exportFormat,
+          inserted_labels_dropped_fully_hidden: droppedLabels,
+          class_names: CLASS_NAMES_FOR_CONFIG,
+          point_format:
+            exportFormat === 'native'
+              ? 'float32 × 5: x, y, z, intensity (0..1), label (0 scene · 2 inserted · 3 rain backscatter · 4 tire spray)'
+              : 'float32 × 4: x, y, z, intensity (0..1); per-point labels in point_labels/*.bin (uint8: 0 scene · 2 inserted · 3 rain backscatter · 4 tire spray)',
+          coordinate_system:
+            exportFormat === 'native'
+              ? 'Each frame keeps the axes of its source file (see labels/*.json forward_axis); metres; yaw in radians CCW from +x'
+              : exportFormat === 'openpcdet'
+              ? 'LiDAR x forward, y left, z up; box centre; heading in radians CCW from +x'
+              : 'Points: LiDAR x forward, y left, z up. Labels: KITTI camera frame via calib (bottom centre, h w l, rotation_y). No images: 2D boxes are placeholders.',
           frames,
         },
         null,
@@ -283,7 +320,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
     });
     setDatasetBusy(t('Packing .zip…', 'Đang đóng gói .zip…'));
     await tick();
-    downloadBlob(buildZip(files), `lidarsynthv_rain_${weather.rainMmH}mmh_${uploaded.length}frames.zip`);
+    downloadBlob(buildZip(files), `lidarsynthv_${exportFormat}_rain_${weather.rainMmH}mmh_${uploaded.length}frames.zip`);
     setDatasetBusy('');
     setDatasetMsg(
       t(
@@ -291,7 +328,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
         `Đã xuất ${uploaded.length} frame mưa (${weather.rainMmH} mm/h) + label`,
       ),
     );
-  }, [annoStore, t, uploaded, weather]);
+  }, [annoStore, exportFormat, t, uploaded, weather]);
 
   const removeFrame = useCallback(
     (id: string) => {
@@ -366,7 +403,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
         step={step}
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
-        className="w-full accent-[#00E0FF]"
+        className="w-full accent-acc"
       />
     </div>
   );
@@ -375,7 +412,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
     <button
       onClick={() => onChange(!value)}
       className={`py-1 px-2 rounded-sm text-[11px] font-mono-tech border cursor-pointer ${
-        value ? 'bg-[#00E0FF]/15 border-[#00E0FF] text-[#00E0FF]' : 'bg-[#121619] border-[#343a3f] text-[#a2a9b0] hover:text-white'
+        value ? 'bg-acc/15 border-acc text-acc' : 'bg-[#121619] border-[#343a3f] text-[#a2a9b0] hover:text-white'
       }`}
     >
       {value ? '● ' : '○ '}
@@ -384,7 +421,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
   );
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-[#121619] text-slate-100 overflow-hidden select-none">
+    <div className="studio-ui h-screen w-screen flex flex-col bg-[#121619] text-slate-100 overflow-hidden select-none">
       {/* TOP CHROME BAR */}
       <header className="h-11 shrink-0 bg-[#121619] border-b border-[#343a3f] px-3 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -411,7 +448,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
             className="hidden sm:flex items-center gap-1.5 text-xs text-[#a2a9b0] max-w-[160px]"
             title={user ? `${user.full_name} <${user.email}>` : undefined}
           >
-            <UserCircle2 className="w-4 h-4 shrink-0 text-[#00E0FF]" />
+            <UserCircle2 className="w-4 h-4 shrink-0 text-acc" />
             <span className="truncate">{user?.full_name}</span>
           </div>
           <button
@@ -439,9 +476,9 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
           >
             <div className="h-9 px-2.5 border-b border-[#343a3f] flex items-center justify-between">
               {sidebarOpen && (
-                <span className="text-[11px] font-mono-tech uppercase tracking-wider text-[#a2a9b0] flex items-center gap-1.5">
-                  <Sliders className="w-3 h-3 text-[#00E0FF]" />
-                  {t('Scene & Physics Controls', 'Điều khiển Scene & Vật lý')}
+                <span className="text-[11px] font-mono-tech text-[#a2a9b0] flex items-center gap-1.5">
+                  <Sliders className="w-3 h-3 text-acc" />
+                  {t('Scene & physics', 'Điều khiển Scene & Vật lý')}
                 </span>
               )}
               <button
@@ -465,6 +502,8 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
                     onRemove={removeFrame}
                     onAutoLabelAll={autoLabelAll}
                     onExport={exportDataset}
+                    exportFormat={exportFormat}
+                    onExportFormat={setExportFormat}
                     busy={datasetBusy}
                     message={datasetMsg}
                   />
@@ -473,10 +512,10 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
                 <div className="p-3 rounded-sm bg-[#21272a] border border-[#343a3f] space-y-2.5">
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-mono-tech text-slate-200 flex items-center gap-1.5">
-                      <CloudRain className="w-3.5 h-3.5 text-[#00E0FF]" />
-                      Weather Simulation
+                      <CloudRain className="w-3.5 h-3.5 text-acc" />
+                      {t('Weather simulation', 'Mô phỏng thời tiết')}
                     </span>
-                    <span className="text-xs font-mono-tech font-semibold text-[#00E0FF]">{weather.rainMmH} mm/h</span>
+                    <span className="text-xs font-mono-tech font-semibold text-acc">{weather.rainMmH} mm/h</span>
                   </div>
 
                   <div className="grid grid-cols-5 gap-1">
@@ -492,7 +531,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
                       <button
                         key={key}
                         onClick={() => setW(WEATHER_PRESETS[key])}
-                        className="py-1 rounded-sm text-[10px] font-mono-tech border border-[#343a3f] bg-[#121619] text-[#a2a9b0] hover:text-white hover:border-[#00E0FF]/60 cursor-pointer"
+                        className="py-1 rounded-sm text-[11px] font-mono-tech border border-[#343a3f] bg-[#121619] text-[#a2a9b0] hover:text-white hover:border-acc/60 cursor-pointer"
                       >
                         {label}
                       </button>
@@ -523,18 +562,18 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
                     {toggle(t('Falling rain', 'Hạt mưa rơi'), weather.animateRain, (v) => setW({ animateRain: v }))}
                   </div>
 
-                  <div className="pt-1.5 border-t border-[#343a3f] grid grid-cols-2 gap-x-2 gap-y-0.5 text-[10px] font-mono-tech">
+                  <div className="pt-1.5 border-t border-[#343a3f] grid grid-cols-2 gap-x-2 gap-y-0.5 text-[11px] font-mono-tech">
                     <span className="text-[#a2a9b0]">α ({t('extinction', 'suy hao')})</span>
                     <span className="text-right text-white">{alpha.toFixed(4)} /m</span>
                     <span className="text-[#a2a9b0]">{t('Half-power range', 'Tầm còn 50% tín hiệu')}</span>
-                    <span className="text-right text-[#00E0FF]">{effRange.toFixed(0)} m</span>
+                    <span className="text-right text-acc">{effRange.toFixed(0)} m</span>
                   </div>
                 </div>
 
                 {/* Rendering options */}
                 <div className="p-3 rounded-sm bg-[#21272a] border border-[#343a3f] space-y-3">
-                  <div className="text-[10px] font-mono-tech uppercase tracking-wider text-[#a2a9b0]">
-                    {t('Point Cloud Palette', 'Bảng màu Point Cloud')}
+                  <div className="text-[11px] font-mono-tech text-[#a2a9b0]">
+                    {t('Point cloud colours', 'Bảng màu Point Cloud')}
                   </div>
                   <div className="grid grid-cols-2 gap-1.5">
                     {(['cinema', 'physics', 'intensity', 'height'] as ColorMode[]).map((m) => (
@@ -543,7 +582,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
                         onClick={() => setColorMode(m)}
                         className={`py-1.5 px-2 rounded-sm text-[11px] font-mono-tech capitalize border cursor-pointer ${
                           colorMode === m
-                            ? 'bg-[#00E0FF]/15 border-[#00E0FF] text-[#00E0FF]'
+                            ? 'bg-acc/15 border-acc text-acc'
                             : 'bg-[#121619] border-[#343a3f] text-[#a2a9b0] hover:text-white'
                         }`}
                       >
@@ -552,7 +591,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
                     ))}
                   </div>
 
-                  {slider(t('Point Size', 'Kích thước điểm'), pointSize, pointSize.toFixed(2), 0.08, 0.3, 0.01, setPointSize)}
+                  {slider(t('Point size', 'Kích thước điểm'), pointSize, pointSize.toFixed(2), 0.08, 0.3, 0.01, setPointSize)}
                 </div>
               </div>
             )}
@@ -578,8 +617,8 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
           }}
         >
           {dragOver && (
-            <div className="absolute inset-0 z-30 bg-[#00E0FF]/10 border-2 border-dashed border-[#00E0FF] flex items-center justify-center pointer-events-none">
-              <div className="px-4 py-3 rounded-sm bg-[#121619] border border-[#00E0FF] text-sm font-mono-tech text-[#00E0FF]">
+            <div className="absolute inset-0 z-30 bg-acc/10 border-2 border-dashed border-acc flex items-center justify-center pointer-events-none">
+              <div className="px-4 py-3 rounded-sm bg-[#121619] border border-acc text-sm font-mono-tech text-acc">
                 {t('Drop point clouds (.bin .pcd .ply .xyz) and label .json files', 'Thả point cloud (.bin .pcd .ply .xyz) và file label .json')}
               </div>
             </div>
@@ -600,13 +639,14 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
               newTrackId={newTrackId}
               autoThreshold={autoThreshold}
               onAutoThreshold={updateAutoThreshold}
+              exportFormat={exportFormat}
             />
 
           </>
           ) : (
             <div className="flex-1 flex items-center justify-center p-6">
               <div className="max-w-md w-full flex flex-col items-center text-center gap-3 px-6 py-10 rounded-sm border-2 border-dashed border-[#343a3f]">
-                <UploadCloud className="w-10 h-10 text-[#00E0FF]" />
+                <UploadCloud className="w-10 h-10 text-acc" />
                 <div className="text-sm font-semibold text-white">
                   {t('No point cloud loaded', 'Chưa có point cloud nào')}
                 </div>
@@ -631,7 +671,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
                 <button
                   onClick={() => emptyFileRef.current?.click()}
                   disabled={!!datasetBusy}
-                  className="px-3 py-1.5 rounded-sm bg-[#00E0FF] hover:bg-[#38e8ff] text-black font-semibold text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+                  className="px-3 py-1.5 rounded-sm bg-acc-fill hover:bg-acc-fill-hi text-white font-semibold text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-wait"
                 >
                   <UploadCloud className="w-3.5 h-3.5" />
                   {datasetBusy || t('Upload files', 'Tải file lên')}
@@ -653,7 +693,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
                 </button>
                 <button
                   onClick={() => setAutoPlayScenes((v) => !v)}
-                  className="p-1.5 rounded-sm bg-[#00E0FF] hover:bg-[#38e8ff] text-black cursor-pointer"
+                  className="p-1.5 rounded-sm bg-acc-fill hover:bg-acc-fill-hi text-white cursor-pointer"
                   title={`${autoPlayScenes ? t('Pause scene cycle', 'Dừng chuyển scene') : t('Auto-cycle scenes', 'Tự động chuyển scene')} (Space)`}
                 >
                   {autoPlayScenes ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
@@ -685,7 +725,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
                       onClick={() => setCameraPreset(cam.id)}
                       className={`px-2 py-1 rounded-sm text-[11px] font-mono-tech border cursor-pointer ${
                         cameraPreset === cam.id
-                          ? 'bg-[#21272a] border-[#00E0FF] text-[#00E0FF]'
+                          ? 'bg-[#21272a] border-acc text-acc'
                           : 'bg-transparent border-[#343a3f] text-[#a2a9b0] hover:text-white'
                       }`}
                     >
