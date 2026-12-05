@@ -9,6 +9,7 @@ venv/
 # Secrets & local env
 .env
 .env.local
+.dev.vars
 *.pat
 *token*
 
@@ -20,3 +21,6 @@ venv/
 *.zip
 /data/
 /checkpoints/
+
+# Cloudflare local state
+.wrangler/

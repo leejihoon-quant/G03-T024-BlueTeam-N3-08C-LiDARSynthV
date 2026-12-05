@@ -17,12 +17,12 @@ npm run dev
 
 Mở trình duyệt tại `http://localhost:5173/` để xem đủ **3 màn hình**:
 1. **Marketing Landing (`/`):** `http://localhost:5173/` — Giới thiệu dự án (Wayve-style Light-to-Dark), Hero chạy 3D LiDAR thật, khối kiến trúc vật lý + bảng JSON thực nghiệm kiểu WorldQuant, và bảng đối chứng mưa thật.
-2. **MVP 3D Studio (`/#/studio`):** `http://localhost:5173/#/studio` — Giao diện tối giản kiểu Foxglove:
+2. **MVP 3D Studio (`/studio`):** `http://localhost:5173/studio` (cần đăng nhập: `/login`, đăng ký: `/register`) — Giao diện tối giản kiểu Foxglove:
    - **Split E0 vs E5:** So sánh song song đồng bộ camera giữa `E0` (trời quang, box đỏ = bỏ sót) và `E5_v2` (LiDARSynthV) trên 5 cảnh mưa thật Singapore + 3 cảnh physics sweep (`0 / 35 / 55 mm/h`).
    - **3D Viewport:** Thanh trượt mưa Beer-Lambert trực tiếp (`0–60 mm/h`), bảng màu (`cinema / physics / intensity / height`), nút chèn `+ Motorbike` / `+ Pedestrian`.
    - **Auto-Labels JSON:** Xem, copy và tải xuống nhãn 3D 7-DOF tự động sinh.
    - **Benchmark & ROI:** Biểu đồ thực nghiệm thật + máy tính tiết kiệm giờ công & chi phí gán nhãn cho VinFast.
-3. **60s Launch Film (`/#/video`):** `http://localhost:5173/#/video` — Trình phát 5 Act tiếng Anh chạy 60fps kèm chế độ `OBS Clean Record` để quay video ra mắt.
+3. **60s Launch Film (`/video`):** `http://localhost:5173/video` — Trình phát 5 Act tiếng Anh chạy 60fps kèm chế độ `OBS Clean Record` để quay video ra mắt.
 
 ---
 
@@ -50,8 +50,8 @@ Mở trình duyệt tại `http://localhost:5173/` để xem đủ **3 màn hìn
 | [docs/PROJECT_GUIDE.md](docs/PROJECT_GUIDE.md) | **Tài liệu đọc hiểu tổng quan cho đồng đội** (kiến trúc, vật lý, kết quả, bản đồ file). |
 | [VIDEO_PRODUCTION_GUIDE.md](VIDEO_PRODUCTION_GUIDE.md) | Hướng dẫn dựng Video ra mắt 60s (prompt AI Act 1 + quay OBS `/video` & `/studio` + script). |
 | `web_3d_mvp/src/pages/LandingPage.tsx` | Trang Marketing Landing (`/`). |
-| `web_3d_mvp/src/pages/FoxgloveStudio.tsx` | Trang MVP 3D Studio (`/#/studio`). |
-| `web_3d_mvp/src/components/LaunchVideoPlayer.tsx` | Trình phát Launch Film 60s (`/#/video`). |
+| `web_3d_mvp/src/pages/FoxgloveStudio.tsx` | Trang MVP 3D Studio (`/studio`). |
+| `web_3d_mvp/src/components/LaunchVideoPlayer.tsx` | Trình phát Launch Film 60s (`/video`). |
 | `web_3d_mvp/src/components/LidarViewport.tsx` | Bộ render point cloud Three.js 60fps + lọc mưa Beer-Lambert + đồng bộ Split-Screen. |
 | `web_3d_mvp/src/components/RoiDashboard.tsx` | Bảng thực nghiệm & máy tính ROI VinFast. |
 | `web_3d_mvp/src/data/realMetrics.ts` | Toàn bộ số liệu thực nghiệm thật trích từ Colab JSON. |
