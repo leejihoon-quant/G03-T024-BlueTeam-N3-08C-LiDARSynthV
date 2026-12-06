@@ -100,3 +100,26 @@ export async function saveToObjectBank(
   if (!res.ok) throw new ObjectBankError(data?.error?.code ?? 'http_error', data?.error?.message ?? `HTTP ${res.status}`);
   return data.object as ObjectBankObject;
 }
+
+async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(path, { credentials: 'same-origin', ...init });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new ObjectBankError(data?.error?.code ?? 'http_error', data?.error?.message ?? `HTTP ${res.status}`);
+  return data as T;
+}
+
+/** The signed-in user's custom objects (newest first). */
+export async function listMyObjects(): Promise<ObjectBankObject[]> {
+  const out: ObjectBankObject[] = [];
+  for (let offset: number | null = 0; offset !== null && out.length < 1000; ) {
+    const r: { objects: ObjectBankObject[]; next_offset: number | null } = await call(
+      `/api/object-bank?scope=mine&limit=100&offset=${offset}`,
+    );
+    out.push(...r.objects);
+    offset = r.next_offset;
+  }
+  return out;
+}
+
+/** Deletes one of the user's custom objects. The server refuses system (dataset) objects. */
+export const deleteMyObject = (id: string) => call<{ ok: true }>(`/api/object-bank/${id}`, { method: 'DELETE' });

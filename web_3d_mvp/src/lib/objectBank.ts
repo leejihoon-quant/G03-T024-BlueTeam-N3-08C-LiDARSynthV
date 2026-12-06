@@ -1,6 +1,9 @@
 /**
- * Real-object bank for insertion (public/object_bank, built by python_pipeline/export_object_bank_web.py
- * from NB1's object bank: real LiDAR returns cut out of nuScenes train_clear scenes, 32-beam HDL-32E).
+ * Real-object bank for insertion, read from the Object Bank API (worker/objectBank.ts: D1 metadata,
+ * R2 points). It holds the system bank (real LiDAR returns cut out of nuScenes train_clear scenes,
+ * 32-beam HDL-32E) plus the objects the signed-in user saved from their own labelled cuboids.
+ * GET /api/object-bank/catalog gives every candidate's size and scan pose in one request; the points
+ * of an object are downloaded from /api/object-bank/:id/points only when it is placed in a scene.
  *
  * Physically exact placement = rotation about the sensor's vertical axis.
  *   An object scanned at range r0 and azimuth az0 is only ever rotated about the sensor to a new azimuth.
@@ -19,41 +22,67 @@ import type { Box3D } from '../types';
 import { STRIDE, hash01 } from './geometry';
 
 export interface BankObject {
+  /** Object Bank id (UUID). */
   id: string;
+  name: string;
+  /** Studio class name (the bank's canonical 'motorcycle' is shown as 'motorbike'). */
   class: string;
+  /** 'system' = default bank (read-only), 'me' = the user's own custom object, 'other' = shared by someone. */
+  owner: 'system' | 'me' | 'other';
   dx: number;
   dy: number;
   dz: number;
+  /** Horizontal range from the sensor at scan time (m). */
   orig_range: number;
+  /** Heading relative to the line of sight at scan time (rad). */
   view_rel: number;
-  /** v2 bank: box-centre height and local ground height in the LiDAR frame at scan time. */
-  cz0?: number | null;
+  /** Box-centre height in the LiDAR frame at scan time; null when unknown (system bank). */
+  cz0: number | null;
   ground_z?: number | null;
-  exact_pose?: boolean;
   num_points: number;
-  offset: number;
-  count: number;
-  source_scene: string;
-  source_rain_mm_h: number;
 }
 
 export interface ObjectBank {
   source: string;
-  demo_only: boolean;
   objects: BankObject[];
+  /** By id, plus the dataset annotation ids that labels saved against the old static bank used. */
   byId: Map<string, BankObject>;
-  points: Float32Array; // x, y, z (box frame), intensity
+  /** Ready objects that cannot be inserted because their scan pose is unknown. */
+  unusable: number;
 }
 
 /** Range window for candidates (m). Within it the beam pattern on the object is the same to a few cm. */
 export const RANGE_TOL = 1.0;
 /** Allowed difference between ground under the new spot and ground at scan time (m). */
 export const GROUND_TOL = 0.25;
-/** nuScenes LIDAR_TOP is ~1.84 m above the road: used for the v1 bank, which has no scan-time heights. */
+/** nuScenes LIDAR_TOP is ~1.84 m above the road: used when the scan-time height is unknown. */
 const SENSOR_HEIGHT = 1.84;
+
+interface CatalogRow {
+  id: string;
+  name: string;
+  class_name: string;
+  owner: 'system' | 'me' | 'other';
+  source_annotation_id: string | null;
+  point_count: number;
+  length: number;
+  width: number;
+  height: number;
+  original_distance: number | null;
+  original_view_angle: number | null;
+  original_center_z: number | null;
+}
+
+/** Bank canonical class -> Studio class. */
+const studioClass = (c: string) => (c === 'motorcycle' ? 'motorbike' : c);
 
 let bank: ObjectBank | null = null;
 let loading: Promise<ObjectBank | null> | null = null;
+/** Object-local points (x, y, z, intensity) per object id, fetched on demand. */
+const points = new Map<string, Float32Array>();
+const pending = new Map<string, Promise<void>>();
+const failed = new Set<string>();
+const listeners = new Set<() => void>();
 
 export function getObjectBank(): ObjectBank | null {
   return bank;
@@ -64,18 +93,37 @@ export function loadObjectBank(): Promise<ObjectBank | null> {
   if (!loading) {
     loading = (async () => {
       try {
-        const [meta, bin] = await Promise.all([
-          fetch('/object_bank/bank.json').then((r) => (r.ok ? r.json() : null)),
-          fetch('/object_bank/bank.bin').then((r) => (r.ok ? r.arrayBuffer() : null)),
-        ]);
-        if (!meta || !bin) return null;
-        bank = {
-          source: meta.source,
-          demo_only: !!meta.demo_only,
-          objects: meta.objects,
-          byId: new Map((meta.objects as BankObject[]).map((o) => [o.id, o])),
-          points: new Float32Array(bin),
-        };
+        const res = await fetch('/api/object-bank/catalog', { credentials: 'same-origin' });
+        if (!res.ok || !(res.headers.get('Content-Type') ?? '').includes('application/json')) return null;
+        const { objects: rows } = (await res.json()) as { objects: CatalogRow[] };
+        const objects: BankObject[] = [];
+        const byId = new Map<string, BankObject>();
+        let unusable = 0;
+        for (const r of rows) {
+          if (r.original_distance == null || r.original_view_angle == null) {
+            unusable++;
+            continue;
+          }
+          const cz0 = r.original_center_z;
+          const o: BankObject = {
+            id: r.id,
+            name: r.name,
+            class: studioClass(r.class_name),
+            owner: r.owner,
+            dx: r.length,
+            dy: r.width,
+            dz: r.height,
+            // original_distance is 3D; the sensor rotation keeps the horizontal range.
+            orig_range: cz0 == null ? r.original_distance : Math.sqrt(Math.max(0, r.original_distance ** 2 - cz0 ** 2)),
+            view_rel: r.original_view_angle,
+            cz0,
+            num_points: r.point_count,
+          };
+          objects.push(o);
+          byId.set(o.id, o);
+          if (r.source_annotation_id && !byId.has(r.source_annotation_id)) byId.set(r.source_annotation_id, o);
+        }
+        bank = { source: 'object-bank API (D1 + R2)', objects, byId, unusable };
         return bank;
       } catch {
         return null;
@@ -85,6 +133,57 @@ export function loadObjectBank(): Promise<ObjectBank | null> {
     })();
   }
   return loading;
+}
+
+/** Re-reads the catalog, e.g. after the user added or deleted a custom object. Cached points are kept. */
+export function reloadObjectBank(): Promise<ObjectBank | null> {
+  bank = null;
+  return loadObjectBank();
+}
+
+/** Called whenever points of some object finished downloading. Returns an unsubscribe function. */
+export function onBankPoints(cb: () => void): () => void {
+  listeners.add(cb);
+  return () => listeners.delete(cb);
+}
+
+const resolveId = (bankId: string | undefined) => (bankId ? bank?.byId.get(bankId)?.id : undefined);
+
+export function hasBankPoints(bankId: string | undefined): boolean {
+  const id = resolveId(bankId);
+  return !!id && points.has(id);
+}
+
+async function fetchPoints(id: string): Promise<void> {
+  const res = await fetch(`/api/object-bank/${id}/points`, { credentials: 'same-origin' });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const buf = await res.arrayBuffer();
+  if (buf.byteLength === 0 || buf.byteLength % 16 !== 0) throw new Error('bad points file');
+  points.set(id, new Float32Array(buf));
+}
+
+/** Downloads the points of the given bank ids that are not cached yet (a few at a time). */
+export async function ensureBankPoints(bankIds: (string | undefined)[]): Promise<void> {
+  const ids = [...new Set(bankIds.map(resolveId).filter((id): id is string => !!id && !points.has(id) && !failed.has(id)))];
+  if (!ids.length) return;
+  let next = 0;
+  const worker = async () => {
+    while (next < ids.length) {
+      const id = ids[next++];
+      let p = pending.get(id);
+      if (!p) {
+        p = fetchPoints(id)
+          .catch(() => {
+            failed.add(id);
+          })
+          .finally(() => pending.delete(id));
+        pending.set(id, p);
+      }
+      await p;
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(6, ids.length) }, worker));
+  listeners.forEach((cb) => cb());
 }
 
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -181,28 +280,34 @@ export function checkPlacement(buf: Float32Array, box: Box3D, groundAt: (x: numb
   return { ok: !reason, reason, groundDelta, occupied, roadPts };
 }
 
-/** World-frame points (x, y, z, intensity, label 2) of an inserted box, before occlusion and rain. */
+/**
+ * World-frame points (x, y, z, intensity, label 2) of an inserted box, before occlusion and rain.
+ * Empty until ensureBankPoints() has downloaded the object's points.
+ */
 export function bankPointsWorld(box: Box3D): Float32Array {
   const b = bank;
   const o = box.bank_id ? b?.byId.get(box.bank_id) : undefined;
-  if (!b || !o) return new Float32Array(0);
+  const pts = o && points.get(o.id);
+  if (!b || !o || !pts) return new Float32Array(0);
+  const count = pts.length / 4;
+  const seed = [...o.id].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7) % 1_000_003;
   const c = Math.cos(box.yaw);
   const s = Math.sin(box.yaw);
   const m = box.mirror ? -1 : 1;
   // If the box was dragged farther than it was scanned, thin by the (r0 / r)² fall-off of beam density.
   const r = Math.hypot(box.cx, box.cy);
   const keep = r > o.orig_range + RANGE_TOL ? Math.min(1, (o.orig_range / r) ** 2) : 1;
-  const out = new Float32Array(o.count * STRIDE);
+  const out = new Float32Array(count * STRIDE);
   let n = 0;
-  for (let k = 0; k < o.count; k++) {
-    if (keep < 1 && hash01(k * 31 + o.offset) > keep) continue;
-    const i = (o.offset + k) * 4;
-    const lx = b.points[i];
-    const ly = b.points[i + 1] * m;
+  for (let k = 0; k < count; k++) {
+    if (keep < 1 && hash01(k * 31 + seed) > keep) continue;
+    const i = k * 4;
+    const lx = pts[i];
+    const ly = pts[i + 1] * m;
     out[n * STRIDE] = box.cx + lx * c - ly * s;
     out[n * STRIDE + 1] = box.cy + lx * s + ly * c;
-    out[n * STRIDE + 2] = box.cz + b.points[i + 2];
-    out[n * STRIDE + 3] = b.points[i + 3];
+    out[n * STRIDE + 2] = box.cz + pts[i + 2];
+    out[n * STRIDE + 3] = pts[i + 3];
     out[n * STRIDE + 4] = 2;
     n++;
   }

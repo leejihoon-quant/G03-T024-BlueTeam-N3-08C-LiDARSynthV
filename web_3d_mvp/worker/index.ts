@@ -18,9 +18,11 @@
  * SHA-256 hash is stored in `sessions.token_hash`.
  *
  * Object Bank routes (/api/object-bank*, /api/admin/object-bank*) live in ./objectBank.ts.
+ * Saved Studio datasets (/api/point-clouds*: uploaded files + labels per user) live in ./pointClouds.ts.
  */
 
 import { handleObjectBank } from './objectBank';
+import { handlePointClouds } from './pointClouds';
 
 export interface Env {
   DB: D1Database;
@@ -642,14 +644,19 @@ export default {
 
     const handler = ROUTES[`${request.method} ${url.pathname}`];
     try {
+      const ctx = {
+        getUser: async () => {
+          const u = await currentUser(env, request);
+          return u ? { id: u.id, role: u.role } : null;
+        },
+        readJson: () => readJson(request),
+      };
       if (!handler && (url.pathname.startsWith('/api/object-bank') || url.pathname.startsWith('/api/admin/object-bank'))) {
-        const res = await handleObjectBank(request, env, {
-          getUser: async () => {
-            const u = await currentUser(env, request);
-            return u ? { id: u.id, role: u.role } : null;
-          },
-          readJson: () => readJson(request),
-        });
+        const res = await handleObjectBank(request, env, ctx);
+        if (res) return res;
+      }
+      if (!handler && url.pathname.startsWith('/api/point-clouds')) {
+        const res = await handlePointClouds(request, env, ctx);
         if (res) return res;
       }
       if (!handler) return error(404, 'not_found', 'Unknown API route.');

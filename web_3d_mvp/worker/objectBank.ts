@@ -4,11 +4,15 @@
  * points as headerless float32 LE x,y,z,intensity BIN files in the private R2 bucket `R2_BUCKET`.
  *
  *   GET   /api/object-bank                    list ready objects the caller may see
+ *   GET   /api/object-bank/catalog            compact list of every ready object the caller may see
+ *         (own + public), with the scan pose the Studio needs to insert it. ?class_name=
  *         ?scope=all|mine|public|system &class_name= &source_type= &status= (scope=mine only)
  *         &include_private=1 (admin only) &limit=1..100 &offset=
  *   POST  /api/object-bank                    create a user object from a user-labelled cuboid
  *   GET   /api/object-bank/:id                metadata
  *   PATCH /api/object-bank/:id                { name?, visibility?, status?: 'ready'|'disabled', license_acknowledged? }
+ *   DELETE /api/object-bank/:id               owner only, user objects only: removes the row and its files.
+ *                                             System (dataset) objects can never be deleted, not even by an admin.
  *   GET   /api/object-bank/:id/points         BIN, streamed through the Worker after an access check
  *   GET   /api/object-bank/:id/thumbnail      WEBP, same access check
  *   POST  /api/admin/object-bank              create a system (dataset) object. Admin session or
@@ -23,6 +27,7 @@
  *     points_b64,                               // float32 LE, same frame as box, `input_dimension` floats/point
  *     input_dimension?: 4 | 5,                  // 5 = nuScenes x,y,z,intensity,ring: ring is dropped
  *     margin?: 0..0.5,                          // metres added to each half-extent when cropping
+ *     original_yaw?: null,                      // admin route only: yaw in the source LiDAR frame is unknown
  *     thumbnail_webp_b64?
  *   }
  * The server, not the client, crops the points to the oriented box and moves them to the object
@@ -68,6 +73,8 @@ interface ObjectRow {
   height: number;
   original_distance: number | null;
   original_yaw: number | null;
+  original_view_angle: number | null;
+  original_center_z: number | null;
   coordinate_system: string;
   visibility: 'public' | 'private';
   status: 'processing' | 'ready' | 'failed' | 'disabled';
@@ -347,7 +354,13 @@ async function markFailed(env: Env, id: string): Promise<boolean> {
 
 async function storeObject(
   env: Env,
-  p: ParsedCreate & { userId: string | null; sourceType: SourceType; sourcePointCloudId: string | null },
+  p: ParsedCreate & {
+    userId: string | null;
+    sourceType: SourceType;
+    sourcePointCloudId: string | null;
+    /** null = yaw in the source LiDAR frame is unknown (stored as NULL); omitted = taken from the box. */
+    originalYaw?: number | null;
+  },
 ): Promise<ObjectRow> {
   const bucket = requireBucket(env);
   const id = crypto.randomUUID();
@@ -360,8 +373,9 @@ async function storeObject(
     await env.DB.prepare(
       `INSERT INTO object_bank (id, user_id, name, class_name, source_type, source_dataset, source_point_cloud_id,
          source_annotation_id, r2_key, thumbnail_key, file_size, point_count, point_dimension, point_schema_json,
-         length, width, height, original_distance, original_yaw, coordinate_system, visibility, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'private', 'processing')`,
+         length, width, height, original_distance, original_yaw, original_view_angle, original_center_z,
+         coordinate_system, visibility, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'private', 'processing')`,
     )
       .bind(
         id,
@@ -382,7 +396,11 @@ async function storeObject(
         box.dy,
         box.dz,
         Math.hypot(box.cx, box.cy, box.cz),
-        normalizeYaw(box.yaw),
+        p.originalYaw === undefined ? normalizeYaw(box.yaw) : p.originalYaw,
+        // View angle = heading relative to the line of sight; it survives any rotation of the source frame.
+        normalizeYaw(box.yaw - Math.atan2(box.cy, box.cx)),
+        // Unknown pose (original_yaw: null) means the box is a reconstruction: its height is not real.
+        p.originalYaw === null ? null : box.cz,
         COORDINATE_SYSTEM,
       )
       .run();
@@ -507,6 +525,8 @@ function view(c: Caller, row: ObjectRow) {
     height: row.height,
     original_distance: row.original_distance,
     original_yaw: row.original_yaw,
+    original_view_angle: row.original_view_angle,
+    original_center_z: row.original_center_z,
     coordinate_system: row.coordinate_system,
     visibility: row.visibility,
     status: row.status,
@@ -576,6 +596,50 @@ async function listObjects(request: Request, env: Env, ctx: ObjectBankContext): 
   });
 }
 
+const CATALOG_MAX = 20_000;
+
+/**
+ * Everything the Studio needs to choose an object for insertion, in one request: the caller's own
+ * ready objects plus the public ones (system bank). Points are fetched per object from /points.
+ */
+async function catalog(request: Request, env: Env, ctx: ObjectBankContext): Promise<Response> {
+  const caller = await requireUser(ctx);
+  const userId = caller.kind === 'user' ? caller.user.id : '';
+  const q = new URL(request.url).searchParams;
+  const where = ["status = 'ready'", "(user_id = ? OR visibility = 'public')"];
+  const args: unknown[] = [userId];
+  if (q.get('class_name')) {
+    where.push('class_name = ?');
+    args.push(normalizeClassName(q.get('class_name')));
+  }
+  const { results } = await env.DB.prepare(
+    `SELECT id, user_id, name, class_name, source_type, source_annotation_id, point_count, length, width, height,
+            original_distance, original_view_angle, original_center_z
+       FROM object_bank WHERE ${where.join(' AND ')} ORDER BY source_type = 'dataset', created_at DESC LIMIT ?`,
+  )
+    .bind(...args, CATALOG_MAX + 1)
+    .all<Pick<ObjectRow, 'id' | 'user_id' | 'name' | 'class_name' | 'source_type' | 'source_annotation_id' | 'point_count' | 'length' | 'width' | 'height' | 'original_distance' | 'original_view_angle' | 'original_center_z'>>();
+  return json({
+    objects: results.slice(0, CATALOG_MAX).map((r) => ({
+      id: r.id,
+      name: r.name,
+      class_name: r.class_name,
+      source_type: r.source_type,
+      owner: r.user_id === null ? 'system' : r.user_id === userId ? 'me' : 'other',
+      // Dataset annotation ids let labels saved against the old static bank find their object.
+      source_annotation_id: r.source_type === 'dataset' ? r.source_annotation_id : null,
+      point_count: r.point_count,
+      length: r.length,
+      width: r.width,
+      height: r.height,
+      original_distance: r.original_distance,
+      original_view_angle: r.original_view_angle,
+      original_center_z: r.original_center_z,
+    })),
+    truncated: results.length > CATALOG_MAX,
+  });
+}
+
 async function createUserObject(_request: Request, env: Env, ctx: ObjectBankContext): Promise<Response> {
   const caller = await requireUser(ctx);
   if (caller.kind !== 'user') throw new HttpError(403, 'forbidden', 'User session required.');
@@ -621,15 +685,25 @@ async function createSystemObject(request: Request, env: Env, ctx: ObjectBankCon
   if (existing) return json({ object: view(caller, existing), duplicate: true });
 
   const parsed = parseCreateBody(body);
+  // `original_yaw: null`: the source only kept the object's pose relative to the beam, so its yaw in
+  // the original LiDAR frame is unknown. Store NULL rather than the yaw of the reconstruction box.
+  if (body.original_yaw !== undefined && body.original_yaw !== null)
+    throw new HttpError(400, 'invalid_field', 'original_yaw may only be null (unknown); otherwise it comes from box.yaw.');
   // Always private on creation: sharing needs an admin PATCH that acknowledges the dataset licence.
-  const row = await storeObject(env, { ...parsed, userId: null, sourceType: 'dataset', sourcePointCloudId: null });
+  const row = await storeObject(env, {
+    ...parsed,
+    userId: null,
+    sourceType: 'dataset',
+    sourcePointCloudId: null,
+    ...(body.original_yaw === null ? { originalYaw: null } : {}),
+  });
   return json({ object: view(caller, row) }, 201);
 }
 
 const IMMUTABLE_FIELDS = [
   'class_name', 'source_type', 'source_dataset', 'source_point_cloud_id', 'source_annotation_id', 'user_id',
   'r2_key', 'thumbnail_key', 'file_size', 'point_count', 'point_dimension', 'point_schema_json', 'length',
-  'width', 'height', 'original_distance', 'original_yaw', 'coordinate_system', 'box', 'points_b64',
+  'width', 'height', 'original_distance', 'original_yaw', 'original_view_angle', 'original_center_z', 'coordinate_system', 'box', 'points_b64',
 ];
 
 async function updateObject(env: Env, ctx: ObjectBankContext, id: string): Promise<Response> {
@@ -662,6 +736,23 @@ async function updateObject(env: Env, ctx: ObjectBankContext, id: string): Promi
   if ((r.meta.changes ?? 0) !== 1) throw new HttpError(409, 'conflict', 'Object changed meanwhile; reload and retry.');
   const updated = await env.DB.prepare('SELECT * FROM object_bank WHERE id = ?').bind(id).first<ObjectRow>();
   return json({ object: view(caller, updated!) });
+}
+
+/**
+ * Hard-deletes a user's own custom object. Nothing references object_bank rows yet (scene_insertions
+ * is out of scope); once it exists, referenced objects must be disabled instead of deleted.
+ */
+async function deleteObject(env: Env, ctx: ObjectBankContext, id: string): Promise<Response> {
+  const caller = await requireUser(ctx);
+  const row = await loadVisible(env, caller, id);
+  if (row.source_type === 'dataset') throw new HttpError(403, 'protected', 'System objects cannot be deleted.');
+  if (!isOwner(caller, row)) throw new HttpError(403, 'forbidden', 'Only the owner can delete this object.');
+  if (row.status === 'processing') throw new HttpError(409, 'invalid_state', 'Object is still being stored.');
+  // Hide first, then files, then the row: a failure part-way leaves a hidden row, never a broken visible one.
+  await env.DB.prepare("UPDATE object_bank SET status = 'disabled', updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(id).run();
+  await deleteFiles(requireBucket(env), row);
+  await env.DB.prepare('DELETE FROM object_bank WHERE id = ? AND user_id = ?').bind(id, row.user_id).run();
+  return json({ ok: true });
 }
 
 async function getObject(env: Env, ctx: ObjectBankContext, id: string): Promise<Response> {
@@ -730,6 +821,7 @@ export async function handleObjectBank(request: Request, env: Env, ctx: ObjectBa
       if (m === 'POST') return await createUserObject(request, env, ctx);
       return null;
     }
+    if (pathname === '/api/object-bank/catalog') return m === 'GET' ? await catalog(request, env, ctx) : null;
     if (pathname === '/api/admin/object-bank' && m === 'POST') return await createSystemObject(request, env, ctx);
     if (pathname === '/api/admin/object-bank/reconcile' && m === 'POST') return await reconcile(request, env, ctx);
 
@@ -738,6 +830,7 @@ export async function handleObjectBank(request: Request, env: Env, ctx: ObjectBa
     const id = match[1].toLowerCase();
     if (!match[2] && m === 'GET') return await getObject(env, ctx, id);
     if (!match[2] && m === 'PATCH') return await updateObject(env, ctx, id);
+    if (!match[2] && m === 'DELETE') return await deleteObject(env, ctx, id);
     if (match[2] === '/points' && m === 'GET') return await getFile(env, ctx, id, 'points');
     if (match[2] === '/thumbnail' && m === 'GET') return await getFile(env, ctx, id, 'thumbnail');
     return null;

@@ -27,7 +27,6 @@ import { ProjectionView, type ProjectionAxis } from './ProjectionView';
 import type { Box3D, CameraPreset, ColorMode, SceneManifest } from '../types';
 import type { WeatherSim } from '../lib/weather';
 import {
-  OBJ_CLASSES,
   type ObjClass,
   autoFitCuboid,
   bevOverlap,
@@ -48,10 +47,13 @@ import {
   bankPointsWorld,
   candidates,
   checkPlacement,
+  ensureBankPoints,
   getObjectBank,
   headingToYaw,
   loadObjectBank,
+  onBankPoints,
   placeCandidate,
+  reloadObjectBank,
   rangePool,
   yawToHeading,
   type Candidate,
@@ -59,7 +61,7 @@ import {
 } from '../lib/objectBank';
 import { autoLabelSceneDetailed } from '../lib/autoLabel';
 import { boxToSource, type ForwardAxis } from '../lib/pointCloudIO';
-import { saveToObjectBank } from '../lib/objectBankApi';
+import { deleteMyObject, listMyObjects, saveToObjectBank, type ObjectBankObject } from '../lib/objectBankApi';
 
 interface AnnotationWorkspaceProps {
   sceneId: string;
@@ -79,6 +81,8 @@ interface AnnotationWorkspaceProps {
   autoThreshold: number;
   onAutoThreshold: (v: number) => void;
   exportFormat: ExportFormat;
+  /** Label classes of the dataset (Dataset panel > Label classes). */
+  labelClasses: string[];
 }
 
 /** Height of the Top / Side / Front projection strip (px). */
@@ -89,7 +93,7 @@ const STRIP_MIN_H = 100;
 type Tool = 'select' | 'draw' | 'insert';
 type DrawMode = 'shape' | 'track';
 
-const CLASS_LABEL_VI: Record<ObjClass, string> = {
+const CLASS_LABEL_VI: Record<string, string> = {
   car: 'Ô tô',
   truck: 'Xe tải',
   motorbike: 'Xe máy',
@@ -122,12 +126,17 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
   autoThreshold,
   onAutoThreshold,
   exportFormat,
+  labelClasses,
 }) => {
   const { t, lang } = useI18n();
   const [tool, setTool] = useState<Tool>('draw');
   // Draw mode (CVAT): Shape = this frame only · Track = follows the object over the next frames
   const [drawMode, setDrawMode] = useState<DrawMode>('shape');
-  const [activeClass, setActiveClass] = useState<ObjClass>('motorbike');
+  const [activeClass, setActiveClass] = useState<string>(() => (labelClasses.includes('motorbike') ? 'motorbike' : labelClasses[0]));
+  // The class list can change in the Dataset panel: keep the active class one of them.
+  useEffect(() => {
+    if (!labelClasses.includes(activeClass)) setActiveClass(labelClasses[0]);
+  }, [activeClass, labelClasses]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [locked, setLocked] = useState<Set<string>>(new Set());
@@ -141,7 +150,10 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
     return Number.isFinite(v) && v >= STRIP_MIN_H ? v : STRIP_DEFAULT_H;
   });
   // Right panel: object list or label (class) picker
-  const [panelTab, setPanelTab] = useState<'objects' | 'labels'>('objects');
+  const [panelTab, setPanelTab] = useState<'objects' | 'labels' | 'bank'>('objects');
+  // Object Bank tab: the user's own custom objects (D1 + R2); the default bank is read-only.
+  const [myObjects, setMyObjects] = useState<ObjectBankObject[] | null>(null);
+  const [bankBusy, setBankBusy] = useState(false);
   const columnRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     localStorage.setItem(STRIP_KEY, String(Math.round(stripH)));
@@ -167,16 +179,28 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
 
   const ground = useMemo(() => (pointsBuffer ? getGround(pointsBuffer) : null), [pointsBuffer]);
 
-  // Real-object bank (loaded once) and the boxes that carry its points
+  // Real-object bank from the Object Bank API (system + the user's own objects) and the boxes that carry its points
   const [bank, setBank] = useState<ObjectBank | null>(getObjectBank());
+  const [bankTried, setBankTried] = useState(false);
   useEffect(() => {
-    if (!bank) loadObjectBank().then(setBank);
-  }, [bank]);
+    if (!bank && !bankTried) loadObjectBank().then((b) => (setBank(b), setBankTried(true)));
+  }, [bank, bankTried]);
+  // Points arrive per object after the catalog: re-render inserted boxes when they do.
+  const [bankPtsVer, setBankPtsVer] = useState(0);
+  useEffect(() => onBankPoints(() => setBankPtsVer((v) => v + 1)), []);
   // Insert settings: the bank object is chosen from these, the click only gives the azimuth
   const [insRange, setInsRange] = useState(10);
   const [insHeading, setInsHeading] = useState(0); // degrees from the ego's forward axis
   const insCycle = useRef<{ boxId: string; az: number; list: Candidate[]; idx: number } | null>(null);
-  const insertedBoxes = useMemo(() => (bank ? annotations.filter((b) => b.bank_id) : []), [annotations, bank]);
+  const insertedBoxes = useMemo(
+    () => (bank ? annotations.filter((b) => b.bank_id) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- bankPtsVer: new points for the same boxes
+    [annotations, bank, bankPtsVer],
+  );
+  useEffect(() => {
+    if (insertedBoxes.length) ensureBankPoints(insertedBoxes.map((b) => b.bank_id));
+  }, [insertedBoxes]);
+  const bankClasses = useMemo(() => (bank ? [...new Set(bank.objects.map((o) => o.class))].sort() : []), [bank]);
   /** Scene + inserted returns (no weather): what the projection views and point counts look at. */
   const viewBuffer = useMemo(() => {
     if (!pointsBuffer || !insertedBoxes.length) return pointsBuffer;
@@ -191,7 +215,7 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
     return out;
   }, [pointsBuffer, insertedBoxes]);
   const selected = annotations.find((b) => b.id === selectedId) ?? null;
-  const classLabel = (c: string) => (lang === 'vi' ? (CLASS_LABEL_VI[c as ObjClass] ?? c) : c);
+  const classLabel = (c: string) => (lang === 'vi' ? (CLASS_LABEL_VI[c] ?? c) : c);
 
   // Reset per-scene UI state
   useEffect(() => {
@@ -310,13 +334,28 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
     [locked, selected, updateBox],
   );
 
+  // CVAT attributes on the selected cuboid: O = outside, Q = occluded.
+  const toggleAttr = useCallback(
+    (attr: 'outside' | 'occluded') => {
+      if (!selected || locked.has(selected.id)) return;
+      const on = !selected[attr];
+      updateBox({ ...selected, [attr]: on || undefined });
+      setStatus(
+        attr === 'outside'
+          ? t(`${selected.id}: outside ${on ? 'on' : 'off'}`, `${selected.id}: outside ${on ? 'bật' : 'tắt'}`)
+          : t(`${selected.id}: occluded ${on ? 'on' : 'off'}`, `${selected.id}: bị che ${on ? 'bật' : 'tắt'}`),
+      );
+    },
+    [locked, selected, t, updateBox],
+  );
+
   const flipHeading = useCallback(() => {
     if (!selected || locked.has(selected.id)) return;
     updateBox({ ...selected, yaw: Number(normalizeYaw(selected.yaw + Math.PI).toFixed(4)) });
   }, [locked, selected, updateBox]);
 
   const setClass = useCallback(
-    (c: ObjClass) => {
+    (c: string) => {
       setActiveClass(c);
       if (selected && !locked.has(selected.id) && selected.class !== c) updateBox({ ...selected, class: c });
     },
@@ -397,8 +436,8 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
       const got = yawToHeading(box.yaw);
       setStatus(
         t(
-          `Inserted a real ${box.class}: ${c.o.num_points} pts scanned at ${c.o.orig_range} m, heading ${got}° (asked ${insHeading}°, off by ${Math.round(c.headingErr)}°)${c.mirror ? ', mirrored' : ''} · candidate ${idx + 1}/${list.length} · B: next`,
-          `Đã chèn ${classLabel(box.class)} thật: ${c.o.num_points} điểm, quét ở ${c.o.orig_range} m, hướng ${got}° (yêu cầu ${insHeading}°, lệch ${Math.round(c.headingErr)}°)${c.mirror ? ', lật gương' : ''} · ứng viên ${idx + 1}/${list.length} · B: vật kế tiếp`,
+          `Inserted a real ${box.class}${c.o.owner === 'me' ? ' (your object)' : ''}: ${c.o.num_points} pts scanned at ${c.o.orig_range.toFixed(1)} m, heading ${got}° (asked ${insHeading}°, off by ${Math.round(c.headingErr)}°)${c.mirror ? ', mirrored' : ''} · candidate ${idx + 1}/${list.length} · B: next`,
+          `Đã chèn ${classLabel(box.class)} thật${c.o.owner === 'me' ? ' (object của bạn)' : ''}: ${c.o.num_points} điểm, quét ở ${c.o.orig_range.toFixed(1)} m, hướng ${got}° (yêu cầu ${insHeading}°, lệch ${Math.round(c.headingErr)}°)${c.mirror ? ', lật gương' : ''} · ứng viên ${idx + 1}/${list.length} · B: vật kế tiếp`,
         ),
       );
       return;
@@ -499,6 +538,8 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
           score: b.score ?? null,
           track_id: b.track_id ?? null,
           keyframe: b.track_id ? !!b.keyframe : null,
+          outside: !!b.outside,
+          occluded: !!b.occluded,
         };
       }),
     };
@@ -513,11 +554,44 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
   }, [annotations, exportFormat, forward, manifest, viewBuffer, sceneId, weather]);
 
   // Object Bank: store the selected cuboid's points as a private User Object (D1 + R2).
+  const refreshMyObjects = useCallback(async () => {
+    setBankBusy(true);
+    try {
+      setMyObjects(await listMyObjects());
+    } catch (e) {
+      setStatus(t(`Object Bank: ${(e as Error).message}`, `Object Bank: ${(e as Error).message}`));
+    } finally {
+      setBankBusy(false);
+    }
+  }, [t]);
+
+  useEffect(() => {
+    if (panelTab === 'bank' && myObjects === null && !bankBusy) refreshMyObjects();
+  }, [bankBusy, myObjects, panelTab, refreshMyObjects]);
+
+  const deleteCustomObject = useCallback(
+    async (o: ObjectBankObject) => {
+      if (!window.confirm(t(`Delete "${o.name}" from your Object Bank? This cannot be undone.`, `Xoá "${o.name}" khỏi Object Bank của bạn? Không thể hoàn tác.`)))
+        return;
+      try {
+        await deleteMyObject(o.id);
+        setMyObjects((list) => (list ?? []).filter((x) => x.id !== o.id));
+        reloadObjectBank().then(setBank);
+        setStatus(t(`Deleted ${o.name}`, `Đã xoá ${o.name}`));
+      } catch (e) {
+        setStatus(t(`Object Bank: ${(e as Error).message}`, `Object Bank: ${(e as Error).message}`));
+      }
+    },
+    [t],
+  );
+
   const saveSelectedToBank = useCallback(async () => {
     if (!selected || !pointsBuffer || savingToBank) return;
     setSavingToBank(true);
     try {
       const obj = await saveToObjectBank(pointsBuffer, selected, forward, `${selected.class} ${sceneId}/${selected.id}`);
+      setMyObjects((list) => (list ? [obj, ...list] : list));
+      reloadObjectBank().then(setBank);
       setStatus(t(`Saved to Object Bank: ${obj.point_count} points`, `Đã lưu vào Object Bank: ${obj.point_count} điểm`));
     } catch (e) {
       setStatus(t(`Object Bank: ${(e as Error).message}`, `Object Bank: ${(e as Error).message}`));
@@ -582,9 +656,12 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
             else n.add(selectedId);
             return n;
           });
-      } else if (k >= '1' && k <= '5') setClass(OBJ_CLASSES[Number(k) - 1]);
-      else if (k === 'q' || k === 'Q') nudge(0, 0, 0, rot);
-      else if (k === 'e' || k === 'E') nudge(0, 0, 0, -rot);
+      } else if (k >= '1' && k <= '9' && labelClasses[Number(k) - 1]) setClass(labelClasses[Number(k) - 1]);
+      // e.code, not e.key: Shift turns ',' / '.' into '<' / '>' on most layouts
+      else if (e.code === 'Comma') nudge(0, 0, 0, rot);
+      else if (e.code === 'Period') nudge(0, 0, 0, -rot);
+      else if (k === 'o' || k === 'O') toggleAttr('outside');
+      else if (k === 'q' || k === 'Q') toggleAttr('occluded');
       else if (k === 'ArrowUp') nudge(step, 0, 0, 0);
       else if (k === 'ArrowDown') nudge(-step, 0, 0, 0);
       else if (k === 'ArrowLeft') nudge(0, step, 0, 0);
@@ -601,7 +678,7 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [annotations, autoFitSelected, bank, deleteSelected, duplicateSelected, flipHeading, ground, maxView, nudge, redo, selected, selectedId, setClass, snapSelected, undo, updateBox]);
+  }, [annotations, autoFitSelected, bank, deleteSelected, duplicateSelected, flipHeading, ground, labelClasses, maxView, nudge, redo, selected, selectedId, setClass, snapSelected, toggleAttr, undo, updateBox]);
 
   const pointCounts = useMemo(() => {
     const m = new Map<string, number>();
@@ -749,8 +826,9 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
       <div className="flex-1 flex min-h-0">
         {/* Viewport + projections */}
         <div ref={columnRef} className="flex-1 flex flex-col min-w-0">
-          <div className="flex-1 relative min-h-0 bg-black">
+          <div className="flex-1 relative z-10 min-h-0 bg-black">
             <LidarViewport
+              showEgoPoints
               pointsBuffer={pointsBuffer}
               gtBoxes={manifest?.gt_boxes ?? []}
               predE0={[]}
@@ -776,7 +854,7 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
                   <span className="text-[#a2a9b0]">{t(`${bank.objects.length} in bank`, `kho ${bank.objects.length} vật`)}</span>
                 </div>
                 <div className="flex gap-1">
-                  {(['motorbike', 'pedestrian', 'car'] as ObjClass[]).map((c) => (
+                  {bankClasses.map((c) => (
                     <button
                       key={c}
                       onClick={() => setActiveClass(c)}
@@ -871,7 +949,7 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
               </div>
             )}
             {showKeys && (
-              <div className="absolute top-12 left-2 z-10 bg-[#121619]/95 border border-[#343a3f] rounded-sm p-3 text-[11px] font-mono-tech text-slate-300 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+              <div className="absolute top-12 left-2 z-30 bg-[#121619]/95 border border-[#343a3f] rounded-sm p-3 text-[11px] font-mono-tech text-slate-300 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
                 {[
                   ['N / V', t('Draw / Select tool', 'Công cụ vẽ / chọn')],
                   ['I', t('Insert a real object', 'Chèn vật thật')],
@@ -884,7 +962,9 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
                   ['G', t('Snap to ground', 'Đặt sát mặt đất')],
                   ['↑ ↓ ← →', t('Move 0.1 m (Shift 0.5 m)', 'Di chuyển 0.1 m (Shift 0.5 m)')],
                   ['PgUp / PgDn', t('Move up / down', 'Lên / xuống')],
-                  ['Q / E', t('Rotate yaw 2° (Shift 10°)', 'Xoay yaw 2° (Shift 10°)')],
+                  [', / .', t('Rotate yaw 2° (Shift 10°)', 'Xoay yaw 2° (Shift 10°)')],
+                  ['O', t('Attribute: outside on / off', 'Thuộc tính: outside bật / tắt')],
+                  ['Q', t('Attribute: occluded on / off', 'Thuộc tính: bị che bật / tắt')],
                   ['R', t('Flip heading 180°', 'Đảo hướng 180°')],
                   ['Tab', t('Next object', 'Object tiếp theo')],
                   ['H', t('Hide / show', 'Ẩn / hiện')],
@@ -925,7 +1005,7 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
             className="h-1.5 shrink-0 bg-[#121619] border-t border-[#343a3f] cursor-row-resize hover:bg-acc/40 transition-colors"
             title={t('Drag to resize · double-click to reset', 'Kéo để đổi chiều cao · double-click để về mặc định')}
           />
-          <div className="shrink-0 flex gap-1 p-1 bg-[#121619]" style={{ height: stripH }}>
+          <div className="shrink-0 isolate flex gap-1 p-1 bg-[#121619]" style={{ height: stripH }}>
             {projViews.map(([axis, title]) =>
               maxView === axis ? (
                 <div
@@ -955,11 +1035,12 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
 
         {/* Right objects / attributes panel */}
         <aside className="w-72 shrink-0 border-l border-[#343a3f] flex flex-col min-h-0">
-          <div className="h-8 shrink-0 border-b border-[#343a3f] grid grid-cols-2 text-[11px] font-mono-tech">
+          <div className="h-8 shrink-0 border-b border-[#343a3f] grid grid-cols-3 text-[11px] font-mono-tech">
             {(
               [
                 ['objects', `${t('Objects', 'Object')} (${annotations.length})`],
-                ['labels', `${t('Labels', 'Label')} (${OBJ_CLASSES.length})`],
+                ['labels', `${t('Labels', 'Label')} (${labelClasses.length})`],
+                ['bank', 'Bank'],
               ] as const
             ).map(([id, label]) => (
               <button
@@ -974,15 +1055,95 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
             ))}
           </div>
 
+          {panelTab === 'bank' && (
+            <div className="flex-1 min-h-0 overflow-y-auto text-[11px]">
+              {/* Default bank: the 1500 real nuScenes objects, read-only */}
+              <div className="px-2.5 py-2 border-b border-[#343a3f] space-y-1.5">
+                <div className="flex items-center justify-between font-mono-tech">
+                  <span className="text-slate-200 flex items-center gap-1.5">
+                    <Lock className="w-3 h-3 text-[#697077]" /> {t('Default bank', 'Bank mặc định')} ({bank ? bank.objects.filter((o) => o.owner === 'system').length : '…'})
+                  </span>
+                  <span className="text-[#697077]">{t('read-only', 'không xoá được')}</span>
+                </div>
+                {bank && (
+                  <div className="flex flex-wrap gap-1">
+                    {Object.entries(
+                      bank.objects
+                        .filter((o) => o.owner === 'system')
+                        .reduce<Record<string, number>>((m, o) => ((m[o.class] = (m[o.class] ?? 0) + 1), m), {}),
+                    ).map(([c, n]) => (
+                      <span key={c} className="px-1.5 py-0.5 rounded-xs bg-[#171c20] border border-[#343a3f] font-mono-tech text-[#a2a9b0] flex items-center gap-1">
+                        <span className="w-2 h-2 rounded-xs" style={{ background: classColor(c) }} />
+                        {classLabel(c)} {n}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* The user's custom objects */}
+              <div className="px-2.5 py-2 border-b border-[#343a3f] space-y-1.5">
+                <div className="flex items-center justify-between font-mono-tech">
+                  <span className="text-slate-200">
+                    {t('Your objects', 'Object của bạn')} ({myObjects?.length ?? '…'})
+                  </span>
+                  <button className="text-[#a2a9b0] hover:text-white cursor-pointer disabled:opacity-40" onClick={refreshMyObjects} disabled={bankBusy}>
+                    {bankBusy ? t('Loading…', 'Đang tải…') : t('Refresh', 'Tải lại')}
+                  </button>
+                </div>
+                <button
+                  className={`${actBtn} w-full`}
+                  onClick={saveSelectedToBank}
+                  disabled={!selected || !pointsBuffer || savingToBank || (selected ? (pointCounts.get(selected.id) ?? 0) === 0 : true)}
+                >
+                  <Archive className="w-3 h-3" />{' '}
+                  {savingToBank
+                    ? t('Saving…', 'Đang lưu…')
+                    : selected
+                      ? t(`Add selected cuboid (${selected.id})`, `Thêm cuboid đang chọn (${selected.id})`)
+                      : t('Select a cuboid to add it', 'Chọn một cuboid để thêm')}
+                </button>
+              </div>
+              {myObjects?.length === 0 && (
+                <div className="p-3 text-[#697077] leading-relaxed">
+                  {t(
+                    'No custom objects yet. Select a labelled cuboid and add it: its points are stored privately in your bank.',
+                    'Chưa có object custom. Chọn một cuboid đã gán rồi bấm thêm: điểm trong cuboid được lưu riêng trong bank của bạn.',
+                  )}
+                </div>
+              )}
+              {myObjects?.map((o) => (
+                <div key={o.id} className="px-2.5 py-1.5 border-b border-[#343a3f]/60 flex items-center gap-2 font-mono-tech">
+                  <span className="w-2 h-2 rounded-xs shrink-0" style={{ background: classColor(o.class_name) }} />
+                  <div className="flex-1 min-w-0">
+                    <div className="text-slate-200 truncate" title={o.name}>
+                      {o.name}
+                    </div>
+                    <div className="text-[#697077] truncate">
+                      {classLabel(o.class_name)} · {o.point_count} pts · {o.length.toFixed(1)}×{o.width.toFixed(1)}×{o.height.toFixed(1)} m
+                    </div>
+                  </div>
+                  <button
+                    className="text-[#697077] hover:text-red-400 cursor-pointer"
+                    onClick={() => deleteCustomObject(o)}
+                    title={t('Delete from your bank', 'Xoá khỏi bank của bạn')}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
           {panelTab === 'labels' && (
             <div className="flex-1 min-h-0 overflow-y-auto">
               <div className="px-2.5 py-2 text-[11px] text-[#697077] leading-relaxed">
                 {t(
-                  'Pick the label for new cuboids. With a cuboid selected, it also changes that cuboid. Keys 1–5.',
-                  'Chọn label cho cuboid mới. Nếu đang chọn một cuboid thì label của cuboid đó cũng đổi theo. Phím 1–5.',
+                  `Pick the label for new cuboids. With a cuboid selected, it also changes that cuboid. Keys 1–${Math.min(9, labelClasses.length)}. Edit the list in Dataset > Label classes.`,
+                  `Chọn label cho cuboid mới. Nếu đang chọn một cuboid thì label của cuboid đó cũng đổi theo. Phím 1–${Math.min(9, labelClasses.length)}. Sửa danh sách ở Dataset > Loại label.`,
                 )}
               </div>
-              {OBJ_CLASSES.map((c, i) => {
+              {labelClasses.map((c, i) => {
                 const active = activeClass === c;
                 const count = annotations.filter((b) => b.class === c).length;
                 return (
@@ -999,7 +1160,9 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
                     />
                     <span className="flex-1 truncate">{classLabel(c)}</span>
                     <span className="text-[11px] text-[#a2a9b0]">{count} ▣</span>
-                    <span className="text-[11px] px-1 rounded-xs bg-black/40 border border-[#343a3f] text-[#697077]">{i + 1}</span>
+                    {i < 9 && (
+                      <span className="text-[11px] px-1 rounded-xs bg-black/40 border border-[#343a3f] text-[#697077]">{i + 1}</span>
+                    )}
                   </button>
                 );
               })}
@@ -1055,6 +1218,16 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
                       {b.keyframe ? 'TRK◆' : 'TRK'}
                     </span>
                   )}
+                  {b.outside && (
+                    <span className="text-[11px] px-1 rounded-xs border border-[#343a3f] text-[#697077]" title={t('Outside the frame', 'Nằm ngoài frame')}>
+                      OUT
+                    </span>
+                  )}
+                  {b.occluded && (
+                    <span className="text-[11px] px-1 rounded-xs border border-amber-300/50 text-amber-300" title={t('Occluded', 'Bị che')}>
+                      OCC
+                    </span>
+                  )}
                   <span className="text-[11px] w-9 text-right">{pointCounts.get(b.id) ?? 0}p</span>
                   <button onClick={toggle(setHidden)} className="hover:text-white cursor-pointer">
                     {isHidden ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
@@ -1082,10 +1255,11 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
               </div>
               <select
                 value={selected.class}
-                onChange={(e) => setClass(e.target.value as ObjClass)}
+                onChange={(e) => setClass(e.target.value)}
                 className="w-full bg-[#121619] border border-[#343a3f] rounded-sm text-[11px] font-mono-tech text-white px-2 py-1"
               >
-                {OBJ_CLASSES.map((c) => (
+                {/* an imported box may carry a class that is not in the dataset list: keep it selectable */}
+                {(labelClasses.includes(selected.class) ? labelClasses : [...labelClasses, selected.class]).map((c) => (
                   <option key={c} value={c}>
                     {classLabel(c)}
                   </option>
@@ -1121,6 +1295,26 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
                 />
               </div>
               <div className="grid grid-cols-2 gap-1">
+                {(
+                  [
+                    ['outside', 'O', t('Outside', 'Outside')],
+                    ['occluded', 'Q', t('Occluded', 'Bị che')],
+                  ] as const
+                ).map(([attr, key, label]) => (
+                  <button
+                    key={attr}
+                    className={`${actBtn} ${selected[attr] ? 'border-acc! text-acc!' : ''}`}
+                    onClick={() => toggleAttr(attr)}
+                    disabled={locked.has(selected.id)}
+                    aria-pressed={!!selected[attr]}
+                    title={key}
+                  >
+                    <span className="w-2.5 h-2.5 rounded-xs border border-current flex items-center justify-center text-[9px] leading-none">
+                      {selected[attr] ? '✓' : ''}
+                    </span>
+                    {label}
+                  </button>
+                ))}
                 <button className={actBtn} onClick={flipHeading} title="R" disabled={locked.has(selected.id)}>
                   <ArrowLeftRight className="w-3 h-3" /> {t('Flip heading', 'Đảo hướng')}
                 </button>

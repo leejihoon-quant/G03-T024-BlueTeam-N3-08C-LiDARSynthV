@@ -43,8 +43,30 @@ export const CLASS_COLORS: Record<ObjClass, string> = {
   pedestrian: '#E3B55C',
 };
 
+const customColors = new Map<string, string>();
+
+function hslHex(h: number, s: number, l: number): string {
+  const k = (n: number) => (n + h / 30) % 12;
+  const a = s * Math.min(l, 1 - l);
+  const ch = (n: number) =>
+    Math.round(255 * (l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1))))
+      .toString(16)
+      .padStart(2, '0');
+  return `#${ch(0)}${ch(8)}${ch(4)}`;
+}
+
+/** Built-in classes use the palette; a custom (dataset) class gets a stable hue from its name. */
 export function classColor(cls: string): string {
-  return CLASS_COLORS[cls as ObjClass] ?? '#94A3B8';
+  const known = CLASS_COLORS[cls as ObjClass];
+  if (known) return known;
+  let c = customColors.get(cls);
+  if (!c) {
+    let h = 2166136261;
+    for (let i = 0; i < cls.length; i++) h = Math.imul(h ^ cls.charCodeAt(i), 16777619);
+    c = hslHex((h >>> 0) % 360, 0.55, 0.62); // hex: the 3D viewport parses #rrggbb
+    customColors.set(cls, c);
+  }
+  return c;
 }
 
 export function priorFor(cls: string): ClassPrior {

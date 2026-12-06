@@ -11,6 +11,7 @@
     "db:migrate:remote": "wrangler d1 migrations apply lidarsynthv-db --remote",
     "object-bank:import": "node scripts/import-object-bank.mjs",
     "object-bank:smoke": "node scripts/smoke-object-bank.mjs",
+    "object-bank:backfill-view": "node scripts/backfill-object-bank-view.mjs",
     "build": "tsc && tsc -p worker && vite build",
     "preview": "vite preview",
     "deploy": "npm run build && wrangler deploy"

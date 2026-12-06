@@ -29,8 +29,10 @@ import { useAuth } from '../auth';
 import { bevOverlap } from '../lib/geometry';
 import { DEFAULT_AUTO_LABEL, autoLabelScene } from '../lib/autoLabel';
 import { applyFrameEdit, nextTrackId } from '../lib/tracks';
-import { getObjectBank } from '../lib/objectBank';
-import { CLASS_NAMES_FOR_CONFIG, datasetFiles, type ExportFormat, type FrameExport } from '../lib/exportFormats';
+import { ensureBankPoints, getObjectBank, loadObjectBank } from '../lib/objectBank';
+import { classNamesForConfig, datasetFiles, type ExportFormat, type FrameExport } from '../lib/exportFormats';
+import { loadLabelClasses, saveLabelClasses } from '../lib/labelClasses';
+import { deleteCloud, listSavedClouds, loadLabels, loadSavedFrame, saveLabels, uploadFrame } from '../lib/cloudStore';
 import {
   buildCloud,
   DEFAULT_WEATHER,
@@ -95,12 +97,21 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
   const [datasetBusy, setDatasetBusy] = useState<string>('');
   const [datasetMsg, setDatasetMsg] = useState<string>('');
   const [dragOver, setDragOver] = useState<boolean>(false);
+  // Per-user storage: labels as last saved (JSON per frame id), saved frames removed since, save state.
+  const [savedLabels, setSavedLabels] = useState<Record<string, string>>({});
+  const [pendingDeletes, setPendingDeletes] = useState<string[]>([]);
+  const [saving, setSaving] = useState(false);
   const [autoThreshold, setAutoThreshold] = useState<number>(
     () => {
       const v = Number(localStorage.getItem('lidarsynthv.autoLabelThr') ?? NaN);
       return Number.isFinite(v) ? Math.min(0.5, Math.max(0, v)) : DEFAULT_AUTO_LABEL.scoreThreshold;
     },
   );
+  const [labelClasses, setLabelClasses] = useState<string[]>(loadLabelClasses);
+  const updateLabelClasses = useCallback((classes: string[]) => {
+    setLabelClasses(classes);
+    saveLabelClasses(classes);
+  }, []);
   const updateAutoThreshold = useCallback((v: number) => {
     setAutoThreshold(v);
     localStorage.setItem('lidarsynthv.autoLabelThr', String(v));
@@ -147,7 +158,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
         setDatasetBusy(t(`Reading ${i + 1}/${clouds.length}: ${clouds[i].name}`, `Đang đọc ${i + 1}/${clouds.length}: ${clouds[i].name}`));
         await tick();
         try {
-          added.push(await readPointCloudFile(clouds[i], { forward: 'y', binLayout: 'auto' }));
+          added.push({ ...(await readPointCloudFile(clouds[i], { forward: 'y', binLayout: 'auto' })), source: clouds[i] });
         } catch (err) {
           errors.push(err instanceof Error ? err.message : String(err));
         }
@@ -227,6 +238,13 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
     const exports: FrameExport[] = [];
     let droppedLabels = 0;
     const frames: unknown[] = [];
+    // Inserted objects carry only a bank id: download their points from the Object Bank first.
+    const bankIds = uploaded.flatMap((f) => (annoStore[f.id] ?? []).map((b) => b.bank_id).filter(Boolean));
+    if (bankIds.length) {
+      setDatasetBusy(t('Loading inserted objects from the Object Bank…', 'Đang tải vật chèn từ Object Bank…'));
+      await loadObjectBank();
+      await ensureBankPoints(bankIds);
+    }
     for (let i = 0; i < uploaded.length; i++) {
       const f = uploaded[i];
       setDatasetBusy(t(`Simulating rain ${i + 1}/${uploaded.length}: ${f.name}`, `Đang mô phỏng mưa ${i + 1}/${uploaded.length}: ${f.name}`));
@@ -255,6 +273,8 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
           score: s.score ?? null,
           track_id: s.track_id ?? null,
           keyframe: s.track_id ? !!s.keyframe : null,
+          outside: !!s.outside,
+          occluded: !!s.occluded,
           bank_id: s.bank_id ?? null,
           mirror: s.mirror ?? null,
           points_bank: per[b.id]?.raw ?? null,
@@ -297,11 +317,11 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
           created: new Date().toISOString(),
           weather,
           object_bank: getObjectBank()
-            ? { source: getObjectBank()!.source, objects: getObjectBank()!.objects.length, demo_only: getObjectBank()!.demo_only }
+            ? { source: getObjectBank()!.source, objects: getObjectBank()!.objects.length }
             : null,
           export_format: exportFormat,
           inserted_labels_dropped_fully_hidden: droppedLabels,
-          class_names: CLASS_NAMES_FOR_CONFIG,
+          class_names: classNamesForConfig(labelClasses),
           point_format:
             exportFormat === 'native'
               ? 'float32 × 5: x, y, z, intensity (0..1), label (0 scene · 2 inserted · 3 rain backscatter · 4 tire spray)'
@@ -332,6 +352,9 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
 
   const removeFrame = useCallback(
     (id: string) => {
+      // A saved frame is deleted from storage on the next Save, so a mistaken removal is undone by reloading.
+      const cloudId = uploaded.find((f) => f.id === id)?.cloudId;
+      if (cloudId) setPendingDeletes((d) => [...d, cloudId]);
       setUploaded((u) => u.filter((f) => f.id !== id));
       setAnnoStore((s) => {
         const n = { ...s };
@@ -347,6 +370,150 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
     },
     [activeUpload, uploaded],
   );
+
+  // ── Per-user storage: load on open, Save button / Ctrl+S ──
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const clouds = await listSavedClouds();
+        if (cancelled || !clouds.length) return;
+        const frames: UploadedFrame[] = [];
+        const store: Record<string, Box3D[]> = {};
+        const snap: Record<string, string> = {};
+        const errors: string[] = [];
+        for (let i = 0; i < clouds.length; i++) {
+          if (cancelled) return;
+          setDatasetBusy(t(`Loading saved frame ${i + 1}/${clouds.length}…`, `Đang tải frame đã lưu ${i + 1}/${clouds.length}…`));
+          try {
+            const frame = await loadSavedFrame(clouds[i]);
+            const boxes = clouds[i].labels ? await loadLabels(clouds[i].id) : [];
+            frames.push(frame);
+            store[frame.id] = boxes;
+            snap[frame.id] = JSON.stringify(boxes);
+          } catch (err) {
+            errors.push(`${clouds[i].file_name}: ${err instanceof Error ? err.message : String(err)}`);
+          }
+        }
+        if (cancelled) return;
+        setUploaded((u) => [...frames, ...u]);
+        setAnnoStore((s) => ({ ...store, ...s }));
+        setSavedLabels((s) => ({ ...s, ...snap }));
+        setActiveUpload((cur) => cur ?? frames[0]?.id ?? null);
+        setDatasetMsg(
+          t(
+            `Loaded ${frames.length} saved frame(s)${errors.length ? ` · ${errors.length} error(s): ${errors[0]}` : ''}`,
+            `Đã tải ${frames.length} frame đã lưu${errors.length ? ` · ${errors.length} lỗi: ${errors[0]}` : ''}`,
+          ),
+        );
+      } catch (err) {
+        if (!cancelled) setDatasetMsg(`${t('Could not load saved data', 'Không tải được dữ liệu đã lưu')}: ${err instanceof Error ? err.message : String(err)}`);
+      } finally {
+        if (!cancelled) setDatasetBusy('');
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per Studio visit
+  }, []);
+
+  const unsaved = useMemo(
+    () =>
+      pendingDeletes.length > 0 ||
+      uploaded.some((f) => !f.cloudId || (savedLabels[f.id] ?? '[]') !== JSON.stringify(annoStore[f.id] ?? [])),
+    [annoStore, pendingDeletes, savedLabels, uploaded],
+  );
+
+  const saveDataset = useCallback(async () => {
+    if (saving || !unsaved) return;
+    if (
+      pendingDeletes.length &&
+      !window.confirm(
+        t(
+          `Delete ${pendingDeletes.length} removed frame(s) and their labels from your storage? This cannot be undone.`,
+          `Xoá vĩnh viễn ${pendingDeletes.length} frame đã gỡ cùng nhãn của chúng khỏi kho lưu trữ của bạn?`,
+        ),
+      )
+    )
+      return;
+    setSaving(true);
+    const frames = uploaded;
+    const labels = annoStore; // snapshot: edits made while saving stay unsaved
+    const errors: string[] = [];
+    let uploadedN = 0;
+    let labelN = 0;
+    try {
+      for (const cloudId of pendingDeletes) {
+        try {
+          await deleteCloud(cloudId);
+          setPendingDeletes((d) => d.filter((x) => x !== cloudId));
+        } catch (err) {
+          errors.push(err instanceof Error ? err.message : String(err));
+        }
+      }
+      for (let i = 0; i < frames.length; i++) {
+        const f = frames[i];
+        let cloudId = f.cloudId;
+        if (!cloudId) {
+          setDatasetBusy(t(`Uploading ${i + 1}/${frames.length}: ${f.fileName}`, `Đang tải lên ${i + 1}/${frames.length}: ${f.fileName}`));
+          try {
+            const id = await uploadFrame(f);
+            cloudId = id;
+            uploadedN++;
+            setUploaded((u) => u.map((x) => (x.id === f.id ? { ...x, cloudId: id, source: undefined } : x)));
+          } catch (err) {
+            errors.push(`${f.fileName}: ${err instanceof Error ? err.message : String(err)}`);
+            continue;
+          }
+        }
+        const text = JSON.stringify(labels[f.id] ?? []);
+        if (text === (savedLabels[f.id] ?? (f.cloudId ? '[]' : null))) continue;
+        setDatasetBusy(t(`Saving labels ${i + 1}/${frames.length}`, `Đang lưu nhãn ${i + 1}/${frames.length}`));
+        try {
+          await saveLabels(cloudId, labels[f.id] ?? []);
+          labelN++;
+          setSavedLabels((s) => ({ ...s, [f.id]: text }));
+        } catch (err) {
+          errors.push(`${f.fileName}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+    } finally {
+      setSaving(false);
+      setDatasetBusy('');
+    }
+    setDatasetMsg(
+      errors.length
+        ? t(`Save incomplete: ${errors.length} error(s): ${errors[0]}`, `Lưu chưa xong: ${errors.length} lỗi: ${errors[0]}`)
+        : t(
+            `Saved · ${uploadedN} new frame(s), labels of ${labelN} frame(s)`,
+            `Đã lưu · ${uploadedN} frame mới, nhãn của ${labelN} frame`,
+          ),
+    );
+  }, [annoStore, pendingDeletes, savedLabels, saving, t, unsaved, uploaded]);
+
+  // Ctrl+S / Cmd+S saves (also from text fields); the browser's "save page" never opens.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 's' || e.key === 'S')) {
+        e.preventDefault();
+        saveDataset();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [saveDataset]);
+
+  // Warn before leaving with unsaved changes.
+  useEffect(() => {
+    if (!unsaved) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [unsaved]);
 
   const stepScene = useCallback(
     (dir: 1 | -1) => {
@@ -506,6 +673,11 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
                     onExportFormat={setExportFormat}
                     busy={datasetBusy}
                     message={datasetMsg}
+                    labelClasses={labelClasses}
+                    onLabelClasses={updateLabelClasses}
+                    onSave={saveDataset}
+                    saving={saving}
+                    unsaved={unsaved}
                   />
 
                 {/* Weather simulation */}
@@ -640,6 +812,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
               autoThreshold={autoThreshold}
               onAutoThreshold={updateAutoThreshold}
               exportFormat={exportFormat}
+              labelClasses={labelClasses}
             />
 
           </>

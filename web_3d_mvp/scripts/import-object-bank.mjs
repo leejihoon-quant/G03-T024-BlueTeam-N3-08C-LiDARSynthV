@@ -46,7 +46,7 @@ if (!token || token.length < 32) {
 
 const baseDir = dirname(resolve(manifestPath));
 const lines = readFileSync(manifestPath, 'utf8').split(/\r?\n/).filter(Boolean);
-const stats = { created: 0, duplicate: 0, failed: 0 };
+const stats = { created: 0, duplicate: 0, failed: 0, mismatch: 0 };
 
 for (const [i, line] of lines.entries()) {
   if (i >= limit) break;
@@ -60,6 +60,7 @@ for (const [i, line] of lines.entries()) {
     box: entry.box,
     input_dimension: entry.input_dimension ?? 4,
     points_b64: bytes.toString('base64'),
+    ...(entry.original_yaw === null ? { original_yaw: null } : {}),
   };
   try {
     const res = await fetch(`${api}/api/admin/object-bank`, {
@@ -71,6 +72,10 @@ for (const [i, line] of lines.entries()) {
     if (!res.ok) throw new Error(`${res.status} ${data?.error?.code ?? ''} ${data?.error?.message ?? ''}`);
     if (data.duplicate) stats.duplicate++;
     else stats.created++;
+    if (entry.expected_points != null && data.object.point_count !== entry.expected_points) {
+      stats.mismatch++;
+      console.error(`! ${entry.source_annotation_id}: stored ${data.object.point_count} points, expected ${entry.expected_points}`);
+    }
     console.log(`${data.duplicate ? '=' : '+'} ${entry.source_annotation_id} ${entry.class_name} ${data.object.point_count} pts -> ${data.object.id}`);
   } catch (e) {
     stats.failed++;
@@ -78,5 +83,7 @@ for (const [i, line] of lines.entries()) {
   }
 }
 
-console.log(`Done: ${stats.created} created, ${stats.duplicate} already stored, ${stats.failed} failed.`);
-process.exit(stats.failed ? 1 : 0);
+console.log(
+  `Done: ${stats.created} created, ${stats.duplicate} already stored, ${stats.failed} failed, ${stats.mismatch} point-count mismatches.`,
+);
+process.exit(stats.failed || stats.mismatch ? 1 : 0);

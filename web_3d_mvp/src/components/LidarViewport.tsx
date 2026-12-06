@@ -33,6 +33,8 @@ interface LidarViewportProps {
   syncCamera?: CameraSyncState | null;
   onCameraMove?: (state: CameraSyncState) => void;
   showEgoCar?: boolean;
+  /** Show the ego vehicle's own returns (grey) instead of hiding them. */
+  showEgoPoints?: boolean;
   /** Annotation mode (detectorView = 'annotate') */
   annotations?: Box3D[];
   selectedId?: string | null;
@@ -72,6 +74,7 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
   syncCamera,
   onCameraMove,
   showEgoCar = true,
+  showEgoPoints = false,
   annotations,
   selectedId,
   hiddenIds,
@@ -92,6 +95,7 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
   const onStatsRef = useRef(onStats);
   const groundRef = useRef<ReturnType<typeof getGround> | null>(null);
   const egoMatsRef = useRef<[THREE.LineBasicMaterial, THREE.MeshBasicMaterial] | null>(null);
+  const egoArrowRef = useRef<THREE.ArrowHelper | null>(null);
 
   const focusRef = useRef(focus);
   focusRef.current = focus;
@@ -194,6 +198,17 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
       const [ex, ey, ez] = lidarToThree(EGO_BOX.cx, EGO_BOX.cy, EGO_BOX.cz);
       egoGroup.position.set(ex, ey, ez);
       egoGroup.rotation.y = EGO_BOX.yaw;
+      // Driving direction: arrow over the roof along the body's local +x (= sensor +y, forward).
+      const egoArrow = new THREE.ArrowHelper(
+        new THREE.Vector3(1, 0, 0),
+        new THREE.Vector3(-EGO_BOX.dx / 2, EGO_BOX.dz / 2 + 0.08, 0),
+        EGO_BOX.dx + 1.6,
+        0x5fb4c9,
+        0.7,
+        0.5,
+      );
+      egoGroup.add(egoArrow);
+      egoArrowRef.current = egoArrow;
       scene.add(egoGroup);
       egoMatsRef.current = [egoWireMat, egoFillMat];
 
@@ -351,6 +366,7 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
     const c = detectorView === 'annotate' ? 0x697077 : 0x5fb4c9;
     mats[0].color.setHex(c);
     mats[1].color.setHex(c);
+    egoArrowRef.current?.setColor(c);
   }, [detectorView, showEgoCar]);
 
   // Fog density follows simulated visibility
@@ -444,6 +460,7 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
       weather: simRef.current,
       inserted: extraBoxes,
       sprayBoxes: [...gtBoxes, ...extraBoxes],
+      keepEgo: showEgoPoints,
     });
     const geom = new THREE.BufferGeometry();
     geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
@@ -458,7 +475,7 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
     group.add(new THREE.Points(geom, mat));
     onStatsRef.current?.(stats);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pointsBuffer, extraBoxes, gtBoxes, colorMode, pointSize, simKey]);
+  }, [pointsBuffer, extraBoxes, gtBoxes, colorMode, pointSize, simKey, showEgoPoints]);
 
   // 3D bounding boxes
   useEffect(() => {

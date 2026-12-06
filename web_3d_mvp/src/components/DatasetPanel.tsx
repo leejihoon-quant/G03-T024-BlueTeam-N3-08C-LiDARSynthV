@@ -1,8 +1,14 @@
-import React, { useRef } from 'react';
-import { Upload, FolderUp, Sparkles, PackageOpen, X, FileJson } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { Upload, FolderUp, Sparkles, PackageOpen, X, FileJson, Tags, Save } from 'lucide-react';
 import type { UploadedFrame } from '../lib/pointCloudIO';
 import { EXPORT_FORMATS, type ExportFormat } from '../lib/exportFormats';
 import { useI18n } from '../i18n';
+import {
+  DEFAULT_LABEL_CLASSES,
+  MAX_LABEL_CLASSES,
+  MAX_LABEL_LENGTH,
+  parseLabelClasses,
+} from '../lib/labelClasses';
 
 interface DatasetPanelProps {
   frames: UploadedFrame[];
@@ -18,6 +24,13 @@ interface DatasetPanelProps {
   onExportFormat: (f: ExportFormat) => void;
   busy: string;
   message: string;
+  /** Label classes the annotator can pick for this dataset. */
+  labelClasses: string[];
+  onLabelClasses: (classes: string[]) => void;
+  /** Saves frames and labels to the signed-in user's storage (also Ctrl+S). */
+  onSave: () => void;
+  saving: boolean;
+  unsaved: boolean;
 }
 
 export const ACCEPT = '.bin,.pcd,.ply,.xyz,.txt,.csv,.json';
@@ -36,11 +49,47 @@ export const DatasetPanel: React.FC<DatasetPanelProps> = ({
   onExportFormat,
   busy,
   message,
+  labelClasses,
+  onLabelClasses,
+  onSave,
+  saving,
+  unsaved,
 }) => {
   const { t, lang } = useI18n();
   const fileRef = useRef<HTMLInputElement>(null);
   const dirRef = useRef<HTMLInputElement>(null);
   const labelRef = useRef<HTMLInputElement>(null);
+  const classFileRef = useRef<HTMLInputElement>(null);
+  // Label-class editor: raw text, one class per line (or comma-separated, or a JSON array).
+  const [classEditor, setClassEditor] = useState(false);
+  const [classDraft, setClassDraft] = useState('');
+  const [classError, setClassError] = useState('');
+
+  const openClassEditor = () => {
+    setClassDraft(labelClasses.join('\n'));
+    setClassError('');
+    setClassEditor((v) => !v);
+  };
+  const applyClasses = () => {
+    const r = parseLabelClasses(classDraft);
+    if (!r.ok) {
+      setClassError(
+        {
+          empty: t('Enter at least one label.', 'Nhập ít nhất một label.'),
+          too_many: t(`At most ${MAX_LABEL_CLASSES} labels.`, `Tối đa ${MAX_LABEL_CLASSES} label.`),
+          too_long: t(`A label is longer than ${MAX_LABEL_LENGTH} characters.`, `Có label dài quá ${MAX_LABEL_LENGTH} ký tự.`),
+          bad_json: t('Invalid JSON: expected ["car", "truck", ...].', 'JSON không hợp lệ: cần dạng ["car", "truck", ...].'),
+        }[r.error],
+      );
+      return;
+    }
+    onLabelClasses(r.classes);
+    setClassEditor(false);
+  };
+  const loadClassFile = async (files: File[]) => {
+    setClassDraft(await files[0].text());
+    setClassError('');
+  };
 
   const pick = (e: React.ChangeEvent<HTMLInputElement>, cb: (f: File[]) => void) => {
     const list = Array.from(e.target.files ?? []);
@@ -73,6 +122,7 @@ export const DatasetPanel: React.FC<DatasetPanelProps> = ({
         {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
       />
       <input ref={labelRef} type="file" multiple accept=".json" className="hidden" onChange={(e) => pick(e, onImportLabels)} />
+      <input ref={classFileRef} type="file" accept=".txt,.names,.json,.csv" className="hidden" onChange={(e) => pick(e, loadClassFile)} />
 
       <div className="grid grid-cols-2 gap-1.5">
         <button className={btn} onClick={() => fileRef.current?.click()} disabled={!!busy}>
@@ -120,6 +170,59 @@ export const DatasetPanel: React.FC<DatasetPanelProps> = ({
       )}
 
       <div className="grid grid-cols-1 gap-1.5">
+        <button
+          onClick={onSave}
+          disabled={saving || !!busy || !unsaved}
+          title="Ctrl+S"
+          className={`py-1.5 px-2 rounded-sm text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:cursor-not-allowed border ${
+            unsaved
+              ? 'bg-acc-fill hover:bg-acc-fill-hi text-white border-transparent'
+              : 'bg-[#121619] text-[#697077] border-[#343a3f]'
+          }`}
+        >
+          <Save className="w-3.5 h-3.5" />
+          {saving ? t('Saving…', 'Đang lưu…') : unsaved ? t('Save (Ctrl+S)', 'Lưu (Ctrl+S)') : t('All changes saved', 'Đã lưu hết')}
+        </button>
+        <button className={btn} onClick={openClassEditor} disabled={!!busy} aria-expanded={classEditor}>
+          <Tags className="w-3.5 h-3.5 text-acc" /> {t('Label classes', 'Loại label')} ({labelClasses.length})
+        </button>
+        {classEditor && (
+          <div className="p-2 rounded-sm bg-[#121619] border border-[#343a3f] space-y-1.5">
+            <p className="text-[11px] text-[#a2a9b0] leading-snug">
+              {t(
+                'Raw list: one label per line, or comma-separated, or a JSON array. Names are kept as typed.',
+                'Nhập raw: mỗi dòng một label, hoặc ngăn bằng dấu phẩy, hoặc mảng JSON. Tên giữ nguyên như khi gõ.',
+              )}
+            </p>
+            <textarea
+              value={classDraft}
+              onChange={(e) => setClassDraft(e.target.value)}
+              rows={6}
+              spellCheck={false}
+              placeholder={'car\ntruck\nmotorbike\npedestrian'}
+              className="w-full py-1 px-1.5 rounded-sm bg-[#171c20] border border-[#343a3f] text-slate-200 text-[11px] font-mono-tech resize-y focus-visible:outline focus-visible:outline-1 focus-visible:outline-acc"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) applyClasses();
+              }}
+            />
+            {classError && <div className="text-[11px] text-red-300">{classError}</div>}
+            <div className="grid grid-cols-3 gap-1">
+              <button className={btn} onClick={() => classFileRef.current?.click()} title=".txt / .names / .json">
+                {t('From file', 'Từ file')}
+              </button>
+              <button className={btn} onClick={() => setClassDraft(DEFAULT_LABEL_CLASSES.join('\n'))}>
+                {t('Default', 'Mặc định')}
+              </button>
+              <button
+                onClick={applyClasses}
+                className="py-1.5 px-2 rounded-sm text-[11px] font-semibold bg-acc-fill hover:bg-acc-fill-hi text-white cursor-pointer"
+                title="Ctrl+Enter"
+              >
+                {t('Apply', 'Áp dụng')}
+              </button>
+            </div>
+          </div>
+        )}
         <button className={btn} onClick={() => labelRef.current?.click()} disabled={!activeId || !!busy}>
           <FileJson className="w-3.5 h-3.5" /> {t('Import labels for this frame', 'Nhập label cho frame này')}
         </button>

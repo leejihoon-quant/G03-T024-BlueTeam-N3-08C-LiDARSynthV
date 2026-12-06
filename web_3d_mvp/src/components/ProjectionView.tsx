@@ -380,11 +380,13 @@ export const ProjectionView: React.FC<ProjectionViewProps> = ({
         maximized ? 'w-full h-full border-acc/50' : 'flex-1 border-[#343a3f]'
       }`}
     >
-      <div className="absolute top-1 left-2 z-10 text-[11px] font-mono-tech text-[#a2a9b0] pointer-events-none">
-        {title}
-        {box && <span className="ml-2 text-[#697077] normal-case">{zoom < 0.1 ? (zoom * 100).toFixed(1) : Math.round(zoom * 100)}%</span>}
-      </div>
-      <div className="absolute top-1 right-1 z-10 flex items-center gap-1">
+      {/* One header row: the title shrinks (…) instead of sliding under the buttons, on a scrim over the points */}
+      <div className="absolute top-0 inset-x-0 z-10 flex items-center gap-1 pl-2 pr-1 py-0.5 bg-black/60 pointer-events-none">
+        <span className="flex-1 min-w-0 truncate text-[11px] leading-5 font-mono-tech text-[#a2a9b0]" title={title}>
+          {title}
+          {box && <span className="ml-2 text-[#697077] normal-case">{zoom < 0.1 ? (zoom * 100).toFixed(1) : Math.round(zoom * 100)}%</span>}
+        </span>
+      <div className="shrink-0 flex items-center gap-1 pointer-events-auto">
         {box && (
           <>
             <button className={ctl} onClick={() => zoomBy(1 / 1.4)} title={labels?.zoomOut}>
@@ -406,6 +408,7 @@ export const ProjectionView: React.FC<ProjectionViewProps> = ({
             {maximized ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
           </button>
         )}
+      </div>
       </div>
       {maximized && labels?.help && (
         <div className="absolute bottom-1.5 left-2 z-10 text-[11px] font-mono-tech text-[#697077] pointer-events-none">{labels.help}</div>

@@ -20,6 +20,10 @@ export interface UploadedFrame {
   forward: ForwardAxis; // forward axis of the *source* file
   buffer: Float32Array; // studio frame, stride 5
   numPoints: number;
+  /** The file as uploaded, kept until it is saved to the user's storage. */
+  source?: File;
+  /** Id in the user's storage (point_cloud_files) once saved. */
+  cloudId?: string;
 }
 
 // ───────────────────────────── Frame conversion ─────────────────────────────
@@ -400,6 +404,9 @@ export function parseCuboidJson(text: string, forward: ForwardAxis): Box3D[] {
       yaw: Number(r.yaw ?? r.rotation?.yaw ?? 0),
       source: 'manual',
     };
+    // CVAT-style attributes, top-level or under `attributes`
+    if (r.outside === true || r.attributes?.outside === true) b.outside = true;
+    if (r.occluded === true || r.attributes?.occluded === true) b.occluded = true;
     return boxFromSource(b, srcForward);
   });
 }

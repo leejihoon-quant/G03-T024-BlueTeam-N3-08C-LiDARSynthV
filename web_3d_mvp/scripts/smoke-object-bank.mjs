@@ -172,6 +172,15 @@ const sysList = await call('GET', '/api/object-bank?scope=system&class_name=car'
 check('user lists public system object', sysList.data.objects.some((o) => o.id === sys.data.object.id));
 check('user downloads public system BIN', (await call('GET', `/api/object-bank/${sys.data.object.id}/points`, { cookie: A.cookie, raw: true })).status === 200);
 
+// Delete: owners delete their custom objects; system objects are protected for everyone.
+check('system object cannot be deleted, even by admin', (await call('DELETE', `/api/object-bank/${sys.data.object.id}`, { cookie: B.cookie })).data?.error?.code === 'protected');
+check('system object cannot be deleted by a user', [403, 404].includes((await call('DELETE', `/api/object-bank/${sys.data.object.id}`, { cookie: A.cookie })).status));
+const aliasId = alias.data.object.id;
+check('non-owner cannot delete custom object', [403, 404].includes((await call('DELETE', `/api/object-bank/${aliasId}`, { cookie: B.cookie })).status));
+check('owner deletes custom object', (await call('DELETE', `/api/object-bank/${aliasId}`, { cookie: A.cookie })).status === 200);
+check('deleted object gone (API)', (await call('GET', `/api/object-bank/${aliasId}`, { cookie: A.cookie })).status === 404);
+check('deleted object gone (D1 row)', JSON.parse(d1(`SELECT COUNT(*) n FROM object_bank WHERE id='${aliasId}'`))[0].results[0].n === 0);
+
 const rec = await call('POST', '/api/admin/object-bank/reconcile', { token: TOKEN });
 check('reconcile runs', rec.status === 200 && typeof rec.data.marked_failed === 'number');
 

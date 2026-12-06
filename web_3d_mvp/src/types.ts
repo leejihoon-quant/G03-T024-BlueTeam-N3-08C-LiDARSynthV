@@ -15,6 +15,10 @@ export interface Box3D {
   track_id?: string;
   /** Track mode: true where the annotator placed / edited the box, false where it is interpolated. */
   keyframe?: boolean;
+  /** CVAT "outside": the object is not in this frame (e.g. a track that has left the scene). Not exported as an object to training formats. */
+  outside?: boolean;
+  /** CVAT "occluded": the object is partly hidden by something in front of it. */
+  occluded?: boolean;
   /** Inserted from the real-object bank: id of the bank object whose points this box carries. */
   bank_id?: string;
   /** Inserted object used left/right mirrored (its second real view angle). */

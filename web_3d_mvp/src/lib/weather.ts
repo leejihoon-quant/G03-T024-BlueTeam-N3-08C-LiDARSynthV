@@ -92,13 +92,19 @@ interface BuildArgs {
   inserted: Box3D[];
   sprayBoxes: Box3D[];
   emitRaw?: boolean;
+  /**
+   * Draw the ego vehicle's own returns (grey, untouched by the weather) instead of dropping them.
+   * For display only: exports leave it off, so the ego body never ends up in training data.
+   */
+  keepEgo?: boolean;
 }
 
 const C_BACKSCATTER = [0.957, 0.247, 0.369]; // #f43f5e
 const C_SPRAY = [0.753, 0.518, 0.988]; // #c084fc
 const C_INSERTED = [0.42, 0.77, 0.58]; // #6cc495, the studio's sage
+const C_EGO = [0.52, 0.56, 0.6]; // neutral grey: the ego body, never a label colour
 
-export function buildCloud({ buf, colorMode, weather: w, inserted, sprayBoxes, emitRaw }: BuildArgs): CloudResult {
+export function buildCloud({ buf, colorMode, weather: w, inserted, sprayBoxes, emitRaw, keepEgo }: BuildArgs): CloudResult {
   const ground = getGround(buf);
   const alpha = extinction(w);
   const base = Math.floor(buf.length / STRIDE);
@@ -184,7 +190,8 @@ export function buildCloud({ buf, colorMode, weather: w, inserted, sprayBoxes, e
     const z = buf[i * STRIDE + 2];
     let intensity = buf[i * STRIDE + 3];
     if (isEgoPoint(x, y, z)) {
-      stats.egoRemoved++;
+      if (keepEgo) push(x, y, z, C_EGO[0], C_EGO[1], C_EGO[2], intensity, 0);
+      else stats.egoRemoved++;
       continue;
     }
     const d = Math.hypot(x, y, z);

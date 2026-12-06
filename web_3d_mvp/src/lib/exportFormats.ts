@@ -33,7 +33,8 @@ const CLASS_NAME: Record<string, string> = {
   bicycle: 'Bicycle',
   pedestrian: 'Pedestrian',
 };
-const className = (c: string) => CLASS_NAME[c] ?? c.charAt(0).toUpperCase() + c.slice(1);
+// Label files are space-separated, so spaces inside a custom class name become '_'.
+const className = (c: string) => (CLASS_NAME[c] ?? c.charAt(0).toUpperCase() + c.slice(1)).replace(/\s+/g, '_');
 
 const f = (v: number, d = 4) => (Object.is(v, -0) ? 0 : v).toFixed(d);
 
@@ -69,8 +70,10 @@ export function toNpy(data: Float32Array, cols = 4): Uint8Array {
   return out;
 }
 
+// "outside" boxes are not in the frame (CVAT semantics): training formats leave them out.
 export function openPcdetLabels(boxes: Box3D[]): string {
   return boxes
+    .filter((b) => !b.outside)
     .map((b) => {
       const s = boxXForward(b);
       return `${f(s.cx)} ${f(s.cy)} ${f(s.cz)} ${f(s.dx)} ${f(s.dy)} ${f(s.dz)} ${f(normalizeYaw(s.yaw))} ${className(b.class)}`;
@@ -84,6 +87,7 @@ export function openPcdetLabels(boxes: Box3D[]): string {
  */
 export function kittiLabels(boxes: Box3D[], occlusion: Record<string, number> = {}): string {
   return boxes
+    .filter((b) => !b.outside)
     .map((b) => {
       const s = boxXForward(b);
       const xc = -s.cy;
@@ -92,7 +96,8 @@ export function kittiLabels(boxes: Box3D[], occlusion: Record<string, number> = 
       const ry = normalizeYaw(-s.yaw - Math.PI / 2);
       const alpha = normalizeYaw(-Math.atan2(-s.cy, s.cx) + ry);
       // type truncated occluded alpha | bbox l t r b | h w l | x y z | rotation_y
-      return `${className(b.class)} 0.00 ${occlusion[b.id] ?? 0} ${f(alpha, 2)} 0.00 0.00 50.00 50.00 ${f(s.dz, 2)} ${f(s.dy, 2)} ${f(s.dx, 2)} ${f(xc, 2)} ${f(yc, 2)} ${f(zc, 2)} ${f(ry, 2)}`;
+      // occluded: simulated grade for inserted objects, else 1 (partly occluded) when the annotator set it
+      return `${className(b.class)} 0.00 ${occlusion[b.id] ?? (b.occluded ? 1 : 0)} ${f(alpha, 2)} 0.00 0.00 50.00 50.00 ${f(s.dz, 2)} ${f(s.dy, 2)} ${f(s.dx, 2)} ${f(xc, 2)} ${f(yc, 2)} ${f(zc, 2)} ${f(ry, 2)}`;
     })
     .join('\n');
 }
@@ -169,3 +174,6 @@ export function frameLabelFile(format: ExportFormat, name: string, boxes: Box3D[
 }
 
 export const CLASS_NAMES_FOR_CONFIG = Object.values(CLASS_NAME);
+
+/** Config class list for the dataset's own label classes, spelled as in the label files. */
+export const classNamesForConfig = (classes: string[]): string[] => [...new Set(classes.map(className))];
