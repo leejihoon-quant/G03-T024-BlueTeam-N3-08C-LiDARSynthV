@@ -3,7 +3,7 @@ import React, { useEffect, useRef } from 'react';
 /**
  * Procedural point-cloud artwork for the sign-in screen: a standing figure scanned as
  * LiDAR points, a halo ring above it, a ground disc, and a column of points raining
- * down onto the ring. Pure canvas 2D, no assets. Honors prefers-reduced-motion.
+ * down onto the ring. Pure canvas 2D, no assets. Always animated (see `reduced` below).
  */
 
 type P3 = [number, number, number];
@@ -134,8 +134,6 @@ export const ParticleHero: React.FC<{ className?: string }> = ({ className = '' 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
     resize();
-    const ro = new ResizeObserver(resize);
-    ro.observe(canvas);
 
     const pitch = 0.16; // camera looks slightly down
     const cp = Math.cos(pitch);
@@ -161,7 +159,10 @@ export const ParticleHero: React.FC<{ className?: string }> = ({ className = '' 
       };
     };
 
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    // Always animated: the artwork is the screen's main visual, and many Windows machines report
+    // prefers-reduced-motion (Animation effects off) without the user asking for it here.
+    // Set to window.matchMedia('(prefers-reduced-motion: reduce)').matches to honour that setting again.
+    const reduced = false;
     let raf = 0;
     let last = performance.now();
     const start = last;
@@ -229,6 +230,17 @@ export const ParticleHero: React.FC<{ className?: string }> = ({ className = '' 
       if (!reduced) raf = requestAnimationFrame(draw);
     };
     raf = requestAnimationFrame(draw);
+
+    // Resizing a canvas clears it. With reduced motion there is no animation loop to repaint it,
+    // so draw the still frame again after every resize (ResizeObserver also fires once on observe).
+    const ro = new ResizeObserver(() => {
+      resize();
+      if (reduced) {
+        cancelAnimationFrame(raf);
+        raf = requestAnimationFrame(draw);
+      }
+    });
+    ro.observe(canvas);
 
     return () => {
       cancelAnimationFrame(raf);
