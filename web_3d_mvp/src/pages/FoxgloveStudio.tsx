@@ -183,11 +183,38 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
       if (added.length) {
         setActiveUpload(added[0].id);
       }
+
+      // Uploaded files are saved to the user's storage at once (no Save needed), with any label file
+      // that came with them. Later label edits are still saved with Save / Ctrl+S.
+      let stored = 0;
+      const cloudIds: Record<string, string> = {};
+      for (let i = 0; i < added.length; i++) {
+        const f = added[i];
+        setDatasetBusy(t(`Saving ${i + 1}/${added.length}: ${f.fileName}`, `Đang lưu ${i + 1}/${added.length}: ${f.fileName}`));
+        try {
+          const id = await uploadFrame(f);
+          cloudIds[f.id] = id;
+          stored++;
+          setUploaded((u) => u.map((x) => (x.id === f.id ? { ...x, cloudId: id, source: undefined } : x)));
+        } catch (err) {
+          errors.push(`${f.fileName}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+      for (const [frameId, boxes] of Object.entries(store)) {
+        const cloudId = cloudIds[frameId] ?? pool.find((f) => f.id === frameId)?.cloudId;
+        if (!cloudId) continue;
+        try {
+          await saveLabels(cloudId, boxes);
+          setSavedLabels((s) => ({ ...s, [frameId]: JSON.stringify(boxes) }));
+        } catch (err) {
+          errors.push(err instanceof Error ? err.message : String(err));
+        }
+      }
       setDatasetBusy('');
       setDatasetMsg(
         t(
-          `Loaded ${added.length} frame(s)${paired ? `, ${paired} label file(s)` : ''}${errors.length ? ` · ${errors.length} error(s): ${errors[0]}` : ''}`,
-          `Đã nạp ${added.length} frame${paired ? `, ${paired} file label` : ''}${errors.length ? ` · ${errors.length} lỗi: ${errors[0]}` : ''}`,
+          `Loaded ${added.length} frame(s)${paired ? `, ${paired} label file(s)` : ''} · saved ${stored}/${added.length}${errors.length ? ` · ${errors.length} error(s): ${errors[0]}` : ''}`,
+          `Đã nạp ${added.length} frame${paired ? `, ${paired} file label` : ''} · đã lưu ${stored}/${added.length}${errors.length ? ` · ${errors.length} lỗi: ${errors[0]}` : ''}`,
         ),
       );
     },

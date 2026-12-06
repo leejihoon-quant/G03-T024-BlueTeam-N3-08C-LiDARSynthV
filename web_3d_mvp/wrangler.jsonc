@@ -26,11 +26,6 @@
 		{
 			"binding": "R2_BUCKET",
 			"bucket_name": "lidarsynthv-storage"
-		},
-		{
-			"bucket_name": "lidarsynthv-storage",
-			"binding": "lidarsynthv_storage",
-			"remote": true
 		}
 	]
 }
