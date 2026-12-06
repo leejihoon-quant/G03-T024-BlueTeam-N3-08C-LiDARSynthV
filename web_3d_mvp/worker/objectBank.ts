@@ -122,7 +122,7 @@ const OBJECT_PATH_RE = /^\/api\/object-bank\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4
 // Helpers
 // ---------------------------------------------------------------------------
 
-class HttpError extends Error {
+export class HttpError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
@@ -132,17 +132,17 @@ class HttpError extends Error {
   }
 }
 
-const json = (body: unknown, status = 200): Response =>
+export const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), {
     status,
     headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
   });
 
-const errorResponse = (e: HttpError): Response => json({ error: { code: e.code, message: e.message } }, e.status);
+export const errorResponse = (e: HttpError): Response => json({ error: { code: e.code, message: e.message } }, e.status);
 
 const notFound = () => new HttpError(404, 'not_found', 'Object not found.');
 
-function fromB64(s: string, field: string): Uint8Array {
+export function fromB64(s: string, field: string): Uint8Array {
   try {
     const std = s.replace(/-/g, '+').replace(/_/g, '/').replace(/\s+/g, '');
     const bin = atob(std + '='.repeat((4 - (std.length % 4)) % 4));
@@ -154,7 +154,7 @@ function fromB64(s: string, field: string): Uint8Array {
   }
 }
 
-const toHex = (buf: ArrayBuffer): string => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+export const toHex = (buf: ArrayBuffer): string => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
 
 function timingSafeEqualStr(a: string, b: string): boolean {
   const x = new TextEncoder().encode(a);
@@ -170,7 +170,7 @@ const normalizeYaw = (a: number): number => {
   return t === -Math.PI ? Math.PI : t;
 };
 
-function optText(v: unknown, field: string, max = MAX_TEXT): string | null {
+export function optText(v: unknown, field: string, max = MAX_TEXT): string | null {
   if (v === undefined || v === null || v === '') return null;
   if (typeof v !== 'string') throw new HttpError(400, 'invalid_field', `${field} must be a string.`);
   const s = v.trim();
@@ -333,7 +333,7 @@ function objectKeys(id: string, owner: { userId: string } | { className: string 
   return { bin: `${base}.bin`, thumb: `${base}.webp` };
 }
 
-function requireBucket(env: Env): R2Bucket {
+export function requireBucket(env: Env): R2Bucket {
   if (!env.R2_BUCKET) throw new HttpError(503, 'storage_not_configured', 'Object storage (R2_BUCKET) is not configured.');
   return env.R2_BUCKET;
 }
@@ -461,9 +461,9 @@ async function storeObject(
 // Access control
 // ---------------------------------------------------------------------------
 
-type Caller = { kind: 'user'; user: ObjectBankUser } | { kind: 'service' };
+export type Caller = { kind: 'user'; user: ObjectBankUser } | { kind: 'service' };
 
-const isAdmin = (c: Caller) => c.kind === 'service' || c.user.role === 'admin';
+export const isAdmin = (c: Caller) => c.kind === 'service' || c.user.role === 'admin';
 const isOwner = (c: Caller, row: ObjectRow) => c.kind === 'user' && row.user_id !== null && row.user_id === c.user.id;
 
 /** Visible = admin, owner, or a ready object shared inside the app. Hidden objects answer 404. */
@@ -475,14 +475,14 @@ const canDownload = (c: Caller, row: ObjectRow) =>
 
 const canEdit = (c: Caller, row: ObjectRow) => (row.source_type === 'dataset' ? isAdmin(c) : isOwner(c, row) || isAdmin(c));
 
-async function requireUser(ctx: ObjectBankContext): Promise<Caller> {
+export async function requireUser(ctx: ObjectBankContext): Promise<Caller> {
   const user = await ctx.getUser();
   if (!user) throw new HttpError(401, 'unauthenticated', 'Not signed in.');
   return { kind: 'user', user };
 }
 
 /** Admin session, or the service token used by the dataset importer. */
-async function requireAdminOrService(request: Request, env: Env, ctx: ObjectBankContext): Promise<Caller> {
+export async function requireAdminOrService(request: Request, env: Env, ctx: ObjectBankContext): Promise<Caller> {
   const auth = request.headers.get('Authorization');
   if (auth) {
     const token = auth.match(/^Bearer\s+(.+)$/i)?.[1]?.trim() ?? '';

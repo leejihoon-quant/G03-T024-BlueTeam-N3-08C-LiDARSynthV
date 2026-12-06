@@ -23,6 +23,7 @@
  */
 
 import { handleObjectBank } from './objectBank';
+import { handleObjectBankTracks } from './objectBankTracks';
 import { handlePointClouds } from './pointClouds';
 
 export interface Env {
@@ -670,6 +671,11 @@ export default {
         },
         readJson: () => readJson(request),
       };
+      if (!handler && (url.pathname.startsWith('/api/object-bank-tracks') || url.pathname.startsWith('/api/admin/object-bank-tracks'))) {
+        const res = await handleObjectBankTracks(request, env, ctx);
+        if (res) return res;
+        return error(404, 'not_found', 'Unknown API route.');
+      }
       if (!handler && (url.pathname.startsWith('/api/object-bank') || url.pathname.startsWith('/api/admin/object-bank'))) {
         const res = await handleObjectBank(request, env, ctx);
         if (res) return res;
