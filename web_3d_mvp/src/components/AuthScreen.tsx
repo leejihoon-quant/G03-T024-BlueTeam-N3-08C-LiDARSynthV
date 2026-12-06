@@ -208,6 +208,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ mode, onModeChange, onBa
         await login(email, password);
       } else {
         const pending = await register(email, password, fullName);
+        if (pending.signedIn) return; // signed in at once (verification email is off)
         setPendingEmail(pending.email);
         setDevVerifyUrl(pending.devVerifyUrl);
         setPassword('');

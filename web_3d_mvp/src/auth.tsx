@@ -30,6 +30,8 @@ export interface PendingSignup {
   email: string;
   /** Local dev only (no email provider configured): the link that would have been emailed. */
   devVerifyUrl?: string;
+  /** TEMPORARY: true when the server created the account and signed in at once (no verification email). */
+  signedIn?: boolean;
 }
 
 interface AuthValue {
@@ -98,11 +100,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const register = useCallback(async (email: string, password: string, fullName: string) => {
-    const res = await api<{ email: string; dev_verify_url?: string }>('/api/auth/register', {
+    const res = await api<{ email?: string; dev_verify_url?: string; user?: AuthUser }>('/api/auth/register', {
       method: 'POST',
       body: { email, password, full_name: fullName },
     });
-    return { email: res.email, devVerifyUrl: res.dev_verify_url };
+    // Email verification is temporarily off: the server creates the account and signs in at once.
+    if (res.user) {
+      setUser(res.user);
+      setStatus('authenticated');
+      return { email: res.user.email, signedIn: true as const };
+    }
+    return { email: res.email ?? email, devVerifyUrl: res.dev_verify_url, signedIn: false as const };
   }, []);
 
   const verifyEmail = useCallback(async (token: string) => {

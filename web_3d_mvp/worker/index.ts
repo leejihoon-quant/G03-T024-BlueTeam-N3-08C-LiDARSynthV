@@ -4,7 +4,8 @@
  * Serves the built SPA from ./dist (static assets) and the auth API under /api/*,
  * backed by the D1 database bound as `DB` (schema: migrations/0001_init_schema.sql).
  *
- *   POST /api/auth/register  { email, password, full_name }  -> 202 { pending, email }  (sends a verification email)
+ *   POST /api/auth/register  { email, password, full_name }  -> 201 { user }  (TEMPORARY: no verification email,
+ *                                                              account created and signed in at once)
  *   POST /api/auth/verify    { token }                        -> 201 { user }  (creates the account, signs in)
  *   POST /api/auth/resend    { email }                        -> 200 { ok }
  *   POST /api/auth/login     { email, password }             -> 200 { user }
@@ -306,32 +307,50 @@ async function register(request: Request, env: Env): Promise<Response> {
   const existing = await env.DB.prepare('SELECT id FROM users WHERE email = ?').bind(email).first();
   if (existing) return error(409, 'email_taken', 'An account with this email already exists.');
 
-  const now = new Date();
-  await env.DB.prepare('DELETE FROM pending_registrations WHERE expires_at <= ?').bind(sqlDate(now)).run();
-  const recent = await env.DB.prepare(
-    'SELECT COUNT(*) AS n FROM pending_registrations WHERE email = ? AND created_at > ?',
-  )
-    .bind(email, sqlDate(new Date(now.getTime() - 3600_000)))
-    .first<{ n: number }>();
-  if ((recent?.n ?? 0) >= MAX_PENDING_PER_EMAIL_PER_HOUR) {
-    return error(429, 'too_many_requests', 'Too many sign-up attempts for this email. Try again later.');
-  }
-
+  // TEMPORARY: email verification is switched off. Sign-up creates the account and signs in at once.
+  // To restore it, delete the block below and uncomment the original flow after it.
   const id = crypto.randomUUID();
-  const { token, tokenHash, expires } = await newVerifyToken();
-  await env.DB.prepare(
-    `INSERT INTO pending_registrations (id, email, full_name, password_hash, token_hash, expires_at)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-  )
-    .bind(id, email, fullName, await hashPassword(password), tokenHash, expires)
-    .run();
-
-  const sent = await sendVerificationEmail(request, env, email, fullName, token);
-  if (!sent.ok) {
-    await env.DB.prepare('DELETE FROM pending_registrations WHERE id = ?').bind(id).run();
-    return sendFailure(sent.code);
+  try {
+    await env.DB.prepare('INSERT INTO users (id, email, password_hash, full_name) VALUES (?, ?, ?, ?)')
+      .bind(id, email, await hashPassword(password), fullName)
+      .run();
+  } catch (e) {
+    if (String(e).includes('UNIQUE')) return error(409, 'email_taken', 'An account with this email already exists.');
+    throw e;
   }
-  return json({ pending: true, email, ...(sent.devUrl ? { dev_verify_url: sent.devUrl } : {}) }, 202);
+  // Drop any sign-up still waiting for confirmation from before the switch.
+  await env.DB.prepare('DELETE FROM pending_registrations WHERE email = ?').bind(email).run();
+  const user = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(id).first<UserRow>();
+  const cookie = await createSession(env, request, id);
+  return json({ user: publicUser(user!) }, 201, { 'Set-Cookie': cookie });
+
+  // --- Original flow: pending registration + verification email (disabled for now) ---
+  // const now = new Date();
+  // await env.DB.prepare('DELETE FROM pending_registrations WHERE expires_at <= ?').bind(sqlDate(now)).run();
+  // const recent = await env.DB.prepare(
+  //   'SELECT COUNT(*) AS n FROM pending_registrations WHERE email = ? AND created_at > ?',
+  // )
+  //   .bind(email, sqlDate(new Date(now.getTime() - 3600_000)))
+  //   .first<{ n: number }>();
+  // if ((recent?.n ?? 0) >= MAX_PENDING_PER_EMAIL_PER_HOUR) {
+  //   return error(429, 'too_many_requests', 'Too many sign-up attempts for this email. Try again later.');
+  // }
+  //
+  // const id = crypto.randomUUID();
+  // const { token, tokenHash, expires } = await newVerifyToken();
+  // await env.DB.prepare(
+  //   `INSERT INTO pending_registrations (id, email, full_name, password_hash, token_hash, expires_at)
+  //    VALUES (?, ?, ?, ?, ?, ?)`,
+  // )
+  //   .bind(id, email, fullName, await hashPassword(password), tokenHash, expires)
+  //   .run();
+  //
+  // const sent = await sendVerificationEmail(request, env, email, fullName, token);
+  // if (!sent.ok) {
+  //   await env.DB.prepare('DELETE FROM pending_registrations WHERE id = ?').bind(id).run();
+  //   return sendFailure(sent.code);
+  // }
+  // return json({ pending: true, email, ...(sent.devUrl ? { dev_verify_url: sent.devUrl } : {}) }, 202);
 }
 
 async function verifyEmail(request: Request, env: Env): Promise<Response> {
