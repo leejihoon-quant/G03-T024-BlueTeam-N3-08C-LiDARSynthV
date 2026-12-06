@@ -29,6 +29,7 @@ import { useAuth } from '../auth';
 import { bevOverlap } from '../lib/geometry';
 import { DEFAULT_AUTO_LABEL, autoLabelScene } from '../lib/autoLabel';
 import { applyFrameEdit, nextTrackId } from '../lib/tracks';
+import { importNuScenes, isNuScenesTables } from '../lib/nuscenesImport';
 import { ensureBankPoints, getObjectBank, loadObjectBank } from '../lib/objectBank';
 import { classNamesForConfig, datasetFiles, type ExportFormat, type FrameExport } from '../lib/exportFormats';
 import { loadLabelClasses, saveLabelClasses } from '../lib/labelClasses';
@@ -224,6 +225,15 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
   const importLabelsForActive = useCallback(
     async (files: File[]) => {
       if (!activeFrame || !files[0]) return;
+      if (isNuScenesTables(files)) {
+        setDatasetMsg(
+          t(
+            'sample_annotation.json is a nuScenes table: use Import label → All frames and select sample_annotation, sample_data, ego_pose, calibrated_sensor, instance and category.json together.',
+            'sample_annotation.json là bảng nuScenes: dùng Import label → Toàn bộ frame và chọn cùng lúc sample_annotation, sample_data, ego_pose, calibrated_sensor, instance, category.json.',
+          ),
+        );
+        return;
+      }
       try {
         const boxes = parseCuboidJson(await files[0].text(), activeFrame.forward);
         setAnnoStore((s) => ({ ...s, [activeFrame.id]: boxes }));
@@ -233,6 +243,63 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
       }
     },
     [activeFrame, t],
+  );
+
+  /** Label files for many frames at once, paired by name: <frame>.json or <frame>_cuboids.json. */
+  const importLabelsAll = useCallback(
+    async (files: File[]) => {
+      // nuScenes tables (sample_annotation.json + sample_data, ego_pose, ...): matched by sample, not by file name.
+      if (isNuScenesTables(files)) {
+        setDatasetBusy(t('Reading nuScenes tables…', 'Đang đọc bảng nuScenes…'));
+        await tick();
+        try {
+          const r = await importNuScenes(files, uploaded, labelClasses);
+          if (r.framesMatched) setAnnoStore((s) => ({ ...s, ...r.byFrame }));
+          const skipped = Object.entries(r.skippedClass)
+            .sort((a, b) => b[1] - a[1])
+            .map(([c, n]) => `${c} ${n}`)
+            .join(', ');
+          setDatasetMsg(
+            t(
+              `nuScenes: labels for ${r.framesMatched}/${uploaded.length} frame(s), ${r.boxes} cuboids${r.skippedEmpty ? ` · ${r.skippedEmpty} without LiDAR points skipped` : ''}${skipped ? ` · classes not in your label list skipped: ${skipped}` : ''}`,
+              `nuScenes: nhãn cho ${r.framesMatched}/${uploaded.length} frame, ${r.boxes} cuboid${r.skippedEmpty ? ` · bỏ ${r.skippedEmpty} box không có điểm LiDAR` : ''}${skipped ? ` · bỏ các class không có trong danh sách label: ${skipped}` : ''}`,
+            ),
+          );
+        } catch (err) {
+          setDatasetMsg(`${t('Error', 'Lỗi')}: ${err instanceof Error ? err.message : String(err)}`);
+        } finally {
+          setDatasetBusy('');
+        }
+        return;
+      }
+      const store: Record<string, Box3D[]> = {};
+      const unmatched: string[] = [];
+      const errors: string[] = [];
+      let boxes = 0;
+      for (const lf of files) {
+        const base = lf.name.replace(/\.json$/i, '').replace(/_cuboids$/i, '');
+        const frame = uploaded.find((f) => f.name === base);
+        if (!frame) {
+          unmatched.push(lf.name);
+          continue;
+        }
+        try {
+          store[frame.id] = parseCuboidJson(await lf.text(), frame.forward);
+          boxes += store[frame.id].length;
+        } catch (err) {
+          errors.push(`${lf.name}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+      const n = Object.keys(store).length;
+      if (n) setAnnoStore((s) => ({ ...s, ...store }));
+      setDatasetMsg(
+        t(
+          `Imported labels for ${n}/${uploaded.length} frame(s), ${boxes} cuboids${unmatched.length ? ` · ${unmatched.length} file(s) match no frame: ${unmatched[0]}` : ''}${errors.length ? ` · ${errors.length} error(s): ${errors[0]}` : ''}`,
+          `Đã nhập label cho ${n}/${uploaded.length} frame, ${boxes} cuboid${unmatched.length ? ` · ${unmatched.length} file không khớp frame nào: ${unmatched[0]}` : ''}${errors.length ? ` · ${errors.length} lỗi: ${errors[0]}` : ''}`,
+        ),
+      );
+    },
+    [labelClasses, t, uploaded],
   );
 
   const autoLabelAll = useCallback(async () => {
@@ -397,6 +464,26 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
     },
     [activeUpload, uploaded],
   );
+
+  const removeAllFrames = useCallback(() => {
+    if (!uploaded.length) return;
+    if (
+      !window.confirm(
+        t(
+          `Remove all ${uploaded.length} frames and their labels from the list? Saved frames are deleted from your storage on the next Save.`,
+          `Gỡ toàn bộ ${uploaded.length} frame cùng nhãn khỏi danh sách? Frame đã lưu sẽ bị xoá khỏi kho khi bạn bấm Save.`,
+        ),
+      )
+    )
+      return;
+    // Same as removing each frame: saved ones are deleted from storage on the next Save.
+    const cloudIds = uploaded.map((f) => f.cloudId).filter((x): x is string => !!x);
+    if (cloudIds.length) setPendingDeletes((d) => [...d, ...cloudIds]);
+    const ids = new Set(uploaded.map((f) => f.id));
+    setUploaded([]);
+    setAnnoStore((s) => Object.fromEntries(Object.entries(s).filter(([k]) => !ids.has(k))));
+    setActiveUpload(null);
+  }, [t, uploaded]);
 
   // ── Per-user storage: load on open, Save button / Ctrl+S ──
   useEffect(() => {
@@ -692,8 +779,10 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
                     labelCounts={Object.fromEntries(uploaded.map((f) => [f.id, annoStore[f.id]?.length ?? 0]))}
                     onFiles={handleFiles}
                     onImportLabels={importLabelsForActive}
+                    onImportLabelsAll={importLabelsAll}
                     onSelect={setActiveUpload}
                     onRemove={removeFrame}
+                    onRemoveAll={removeAllFrames}
                     onAutoLabelAll={autoLabelAll}
                     onExport={exportDataset}
                     exportFormat={exportFormat}

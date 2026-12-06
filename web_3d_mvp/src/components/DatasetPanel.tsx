@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Upload, FolderUp, Sparkles, PackageOpen, X, FileJson, Tags, Save } from 'lucide-react';
+import { Upload, FolderUp, Sparkles, PackageOpen, X, FileJson, Tags, Save, Trash2 } from 'lucide-react';
 import type { UploadedFrame } from '../lib/pointCloudIO';
 import { EXPORT_FORMATS, type ExportFormat } from '../lib/exportFormats';
 import { useI18n } from '../i18n';
@@ -15,9 +15,14 @@ interface DatasetPanelProps {
   activeId: string | null;
   labelCounts: Record<string, number>;
   onFiles: (files: File[]) => void;
+  /** Label file(s) for the active frame only (the first file is used). */
   onImportLabels: (files: File[]) => void;
+  /** Label files for every frame, paired by name: <frame>.json or <frame>_cuboids.json. */
+  onImportLabelsAll: (files: File[]) => void;
   onSelect: (id: string) => void;
   onRemove: (id: string) => void;
+  /** Removes every frame (asks for confirmation; saved frames are deleted on the next Save). */
+  onRemoveAll: () => void;
   onAutoLabelAll: () => void;
   onExport: () => void;
   exportFormat: ExportFormat;
@@ -41,8 +46,10 @@ export const DatasetPanel: React.FC<DatasetPanelProps> = ({
   labelCounts,
   onFiles,
   onImportLabels,
+  onImportLabelsAll,
   onSelect,
   onRemove,
+  onRemoveAll,
   onAutoLabelAll,
   onExport,
   exportFormat,
@@ -59,6 +66,8 @@ export const DatasetPanel: React.FC<DatasetPanelProps> = ({
   const fileRef = useRef<HTMLInputElement>(null);
   const dirRef = useRef<HTMLInputElement>(null);
   const labelRef = useRef<HTMLInputElement>(null);
+  const labelAllRef = useRef<HTMLInputElement>(null);
+  const [importMenu, setImportMenu] = useState(false);
   const classFileRef = useRef<HTMLInputElement>(null);
   // Label-class editor: raw text, one class per line (or comma-separated, or a JSON array).
   const [classEditor, setClassEditor] = useState(false);
@@ -107,8 +116,16 @@ export const DatasetPanel: React.FC<DatasetPanelProps> = ({
         <span className="text-[11px] font-mono-tech text-acc">
           {t('Your dataset', 'Dataset của bạn')} ({frames.length})
         </span>
-        <span className="text-[11px] font-mono-tech text-[#a2a9b0]">
+        <span className="flex items-center gap-2 text-[11px] font-mono-tech text-[#a2a9b0]">
           {totalLabels} {t('cuboids', 'cuboid')}
+          <button
+            onClick={onRemoveAll}
+            disabled={!frames.length || !!busy || saving}
+            className="flex items-center gap-1 px-1.5 py-0.5 rounded-sm border border-[#343a3f] text-[#a2a9b0] hover:text-red-400 hover:border-red-400/60 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            title={t('Remove all frames', 'Xoá tất cả frame')}
+          >
+            <Trash2 className="w-3 h-3" /> {t('Clear all', 'Xoá tất cả')}
+          </button>
         </span>
       </div>
 
@@ -121,7 +138,8 @@ export const DatasetPanel: React.FC<DatasetPanelProps> = ({
         onChange={(e) => pick(e, onFiles)}
         {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
       />
-      <input ref={labelRef} type="file" multiple accept=".json" className="hidden" onChange={(e) => pick(e, onImportLabels)} />
+      <input ref={labelRef} type="file" accept=".json" className="hidden" onChange={(e) => pick(e, onImportLabels)} />
+      <input ref={labelAllRef} type="file" multiple accept=".json" className="hidden" onChange={(e) => pick(e, onImportLabelsAll)} />
       <input ref={classFileRef} type="file" accept=".txt,.names,.json,.csv" className="hidden" onChange={(e) => pick(e, loadClassFile)} />
 
       <div className="grid grid-cols-2 gap-1.5">
@@ -223,9 +241,37 @@ export const DatasetPanel: React.FC<DatasetPanelProps> = ({
             </div>
           </div>
         )}
-        <button className={btn} onClick={() => labelRef.current?.click()} disabled={!activeId || !!busy}>
-          <FileJson className="w-3.5 h-3.5" /> {t('Import labels for this frame', 'Nhập label cho frame này')}
+        <button className={btn} onClick={() => setImportMenu((v) => !v)} disabled={!frames.length || !!busy} aria-expanded={importMenu}>
+          <FileJson className="w-3.5 h-3.5" /> {t('Import label', 'Import label')}
         </button>
+        {importMenu && (
+          <div className="grid grid-cols-2 gap-1.5 p-1.5 rounded-sm border border-[#343a3f] bg-[#171c20]">
+            <button
+              className={btn}
+              disabled={!activeId}
+              onClick={() => {
+                setImportMenu(false);
+                labelRef.current?.click();
+              }}
+              title={t('One .json file for the frame shown now', 'Một file .json cho frame đang mở')}
+            >
+              {t('This frame', 'Frame này')}
+            </button>
+            <button
+              className={btn}
+              onClick={() => {
+                setImportMenu(false);
+                labelAllRef.current?.click();
+              }}
+              title={t(
+                'Several .json files, matched to frames by name (<frame>.json or <frame>_cuboids.json), or the nuScenes tables: sample_annotation, sample_data, ego_pose, calibrated_sensor, instance, category.json',
+                'Nhiều file .json, ghép với frame theo tên (<frame>.json hoặc <frame>_cuboids.json), hoặc các bảng nuScenes: sample_annotation, sample_data, ego_pose, calibrated_sensor, instance, category.json',
+              )}
+            >
+              {t('All frames', 'Toàn bộ frame')}
+            </button>
+          </div>
+        )}
         <button className={btn} onClick={onAutoLabelAll} disabled={!frames.length || !!busy}>
           <Sparkles className="w-3.5 h-3.5 text-ok" /> {t('Auto-label all frames', 'Auto-label toàn bộ frame')}
         </button>
