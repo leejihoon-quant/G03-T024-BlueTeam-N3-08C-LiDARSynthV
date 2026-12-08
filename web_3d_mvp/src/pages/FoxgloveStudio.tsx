@@ -12,8 +12,10 @@ import {
   LogOut,
   UserCircle2,
   UploadCloud,
+  Loader2,
 } from 'lucide-react';
 import { AnnotationWorkspace } from '../components/AnnotationWorkspace';
+import { StudioLoader } from '../components/StudioLoader';
 import { ACCEPT, DatasetPanel } from '../components/DatasetPanel';
 import {
   type UploadedFrame,
@@ -67,6 +69,11 @@ const nextObjId = (boxes: Box3D[]) => {
   return `obj_${max + 1}`;
 };
 
+/** Saved frames downloaded at the same time when the Studio opens. */
+const LOAD_CONCURRENCY = 6;
+/** Frames deleted from storage at the same time. */
+const DELETE_CONCURRENCY = 4;
+
 /** Delay between frames while auto-play (Space) is on. */
 const SCENE_AUTOPLAY_MS = 500;
 
@@ -96,11 +103,24 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
   const [uploaded, setUploaded] = useState<UploadedFrame[]>([]);
   const [activeUpload, setActiveUpload] = useState<string | null>(null);
   const [datasetBusy, setDatasetBusy] = useState<string>('');
+  // Progress of loading the saved dataset on open (null when not loading).
+  const [loadProgress, setLoadProgress] = useState<{ done: number; total: number } | null>(null);
+  // True until the saved-frame list has been fetched: the empty "upload" screen waits for it, so it
+  // does not flash before the loader when there are saved frames.
+  const [listing, setListing] = useState(true);
   const [datasetMsg, setDatasetMsg] = useState<string>('');
   const [dragOver, setDragOver] = useState<boolean>(false);
   // Per-user storage: labels as last saved (JSON per frame id), saved frames removed since, save state.
   const [savedLabels, setSavedLabels] = useState<Record<string, string>>({});
+  // Saved frames whose storage delete failed; retried on the next Save.
   const [pendingDeletes, setPendingDeletes] = useState<string[]>([]);
+  // Frames removed from the list; an upload that finishes after the removal is deleted at once.
+  const removedFrames = useRef(new Set<string>());
+  // Progress of deleting removed frames from storage; the full-screen loader stays up until it ends.
+  const [deleteProgress, setDeleteProgress] = useState<{ done: number; total: number } | null>(null);
+  const deleteCount = useRef({ done: 0, total: 0, running: 0 });
+  // Progress of reading + saving newly added files (full-screen loader until done).
+  const [uploadProgress, setUploadProgress] = useState<{ done: number; total: number; detail: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [autoThreshold, setAutoThreshold] = useState<number>(
     () => {
@@ -153,10 +173,21 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
     async (files: File[]) => {
       const clouds = files.filter((f) => !f.name.toLowerCase().endsWith('.json'));
       const labels = files.filter((f) => f.name.toLowerCase().endsWith('.json'));
+      if (!clouds.length && !labels.length) return;
+      // Steps for the loader: read each cloud, save each cloud, save each paired label file.
+      let total = clouds.length * 2 + labels.length;
+      let done = 0;
+      const step = (detail: string, advance = true) => {
+        if (advance) done++;
+        setUploadProgress({ done: Math.min(done, total), total, detail });
+      };
+      setUploadProgress({ done: 0, total, detail: t('Reading files…', 'Đang đọc file…') });
+      try {
       const added: UploadedFrame[] = [];
       const errors: string[] = [];
       for (let i = 0; i < clouds.length; i++) {
         setDatasetBusy(t(`Reading ${i + 1}/${clouds.length}: ${clouds[i].name}`, `Đang đọc ${i + 1}/${clouds.length}: ${clouds[i].name}`));
+        step(t(`Reading ${i + 1}/${clouds.length}: ${clouds[i].name}`, `Đang đọc ${i + 1}/${clouds.length}: ${clouds[i].name}`), i > 0);
         await tick();
         try {
           added.push({ ...(await readPointCloudFile(clouds[i], { forward: 'y', binLayout: 'auto' })), source: clouds[i] });
@@ -179,6 +210,10 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
           errors.push(`${lf.name}: ${err instanceof Error ? err.message : String(err)}`);
         }
       }
+      // Clouds that failed to read are not saved; only paired label files are saved.
+      total = clouds.length + added.length + Object.keys(store).length;
+      done = clouds.length - 1;
+      step(t('Saving to your storage…', 'Đang lưu vào kho…'));
       setUploaded((u) => [...u, ...added]);
       if (paired) setAnnoStore((s) => ({ ...s, ...store }));
       if (added.length) {
@@ -192,8 +227,13 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
       for (let i = 0; i < added.length; i++) {
         const f = added[i];
         setDatasetBusy(t(`Saving ${i + 1}/${added.length}: ${f.fileName}`, `Đang lưu ${i + 1}/${added.length}: ${f.fileName}`));
+        step(t(`Saving ${i + 1}/${added.length}: ${f.fileName}`, `Đang lưu ${i + 1}/${added.length}: ${f.fileName}`), i > 0);
         try {
           const id = await uploadFrame(f);
+          if (removedFrames.current.has(f.id)) {
+            await deleteFromStorage([id], false);
+            continue;
+          }
           cloudIds[f.id] = id;
           stored++;
           setUploaded((u) => u.map((x) => (x.id === f.id ? { ...x, cloudId: id, source: undefined } : x)));
@@ -203,6 +243,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
       }
       for (const [frameId, boxes] of Object.entries(store)) {
         const cloudId = cloudIds[frameId] ?? pool.find((f) => f.id === frameId)?.cloudId;
+        step(t('Saving labels…', 'Đang lưu nhãn…'));
         if (!cloudId) continue;
         try {
           await saveLabels(cloudId, boxes);
@@ -218,6 +259,10 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
           `Đã nạp ${added.length} frame${paired ? `, ${paired} file label` : ''} · đã lưu ${stored}/${added.length}${errors.length ? ` · ${errors.length} lỗi: ${errors[0]}` : ''}`,
         ),
       );
+      } finally {
+        setDatasetBusy('');
+        setUploadProgress(null);
+      }
     },
     [t, uploaded],
   );
@@ -444,11 +489,73 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
     );
   }, [annoStore, exportFormat, t, uploaded, weather]);
 
+  /** Deletes saved frames (file + labels) from storage now; failures are retried on the next Save. */
+  const deleteFromStorage = useCallback(
+    async (cloudIds: string[], showLoader = true) => {
+      const failed: string[] = [];
+      let firstError = '';
+      // Calls may overlap (e.g. a second removal while one runs): the loader counts them together.
+      const c = deleteCount.current;
+      if (showLoader) {
+        if (!c.running) c.done = c.total = 0;
+        c.running++;
+        c.total += cloudIds.length;
+        setDeleteProgress({ done: c.done, total: c.total });
+      }
+      let next = 0;
+      const worker = async () => {
+        while (next < cloudIds.length) {
+          const cloudId = cloudIds[next++];
+          try {
+            await deleteCloud(cloudId);
+          } catch (err) {
+            // Already gone (e.g. deleted from another tab) counts as deleted.
+            if (!(err instanceof Error && 'code' in err && (err as { code: string }).code === 'not_found')) {
+              failed.push(cloudId);
+              firstError ||= err instanceof Error ? err.message : String(err);
+            }
+          }
+          if (showLoader) {
+            c.done++;
+            setDeleteProgress({ done: c.done, total: c.total });
+          }
+        }
+      };
+      try {
+        await Promise.all(Array.from({ length: Math.min(DELETE_CONCURRENCY, cloudIds.length) }, worker));
+      } finally {
+        if (showLoader && --c.running === 0) setDeleteProgress(null);
+      }
+      if (failed.length) {
+        setPendingDeletes((d) => [...d, ...failed.filter((x) => !d.includes(x))]);
+        setDatasetMsg(
+          t(
+            `Could not delete ${failed.length} frame(s) from storage (${firstError}); press Save to retry.`,
+            `Không xoá được ${failed.length} frame khỏi kho (${firstError}); bấm Save để thử lại.`,
+          ),
+        );
+      }
+    },
+    [t],
+  );
+
   const removeFrame = useCallback(
     (id: string) => {
-      // A saved frame is deleted from storage on the next Save, so a mistaken removal is undone by reloading.
-      const cloudId = uploaded.find((f) => f.id === id)?.cloudId;
-      if (cloudId) setPendingDeletes((d) => [...d, cloudId]);
+      // A saved frame is deleted from storage (file + labels) right away, so it does not come back on reload.
+      const frame = uploaded.find((f) => f.id === id);
+      const cloudId = frame?.cloudId;
+      if (
+        cloudId &&
+        !window.confirm(
+          t(
+            `Delete frame "${frame!.name}" and its labels from your storage? This cannot be undone.`,
+            `Xoá vĩnh viễn frame "${frame!.name}" cùng nhãn khỏi kho lưu trữ của bạn?`,
+          ),
+        )
+      )
+        return;
+      removedFrames.current.add(id);
+      if (cloudId) void deleteFromStorage([cloudId]);
       setUploaded((u) => u.filter((f) => f.id !== id));
       setAnnoStore((s) => {
         const n = { ...s };
@@ -462,7 +569,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
         setActiveUpload(rest.length ? rest[Math.min(i, rest.length - 1)].id : null);
       }
     },
-    [activeUpload, uploaded],
+    [activeUpload, deleteFromStorage, t, uploaded],
   );
 
   const removeAllFrames = useCallback(() => {
@@ -470,60 +577,83 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
     if (
       !window.confirm(
         t(
-          `Remove all ${uploaded.length} frames and their labels from the list? Saved frames are deleted from your storage on the next Save.`,
-          `Gỡ toàn bộ ${uploaded.length} frame cùng nhãn khỏi danh sách? Frame đã lưu sẽ bị xoá khỏi kho khi bạn bấm Save.`,
+          `Delete all ${uploaded.length} frames and their labels? Saved frames are deleted from your storage now. This cannot be undone.`,
+          `Xoá toàn bộ ${uploaded.length} frame cùng nhãn? Frame đã lưu sẽ bị xoá vĩnh viễn khỏi kho lưu trữ ngay.`,
         ),
       )
     )
       return;
-    // Same as removing each frame: saved ones are deleted from storage on the next Save.
+    // Same as removing each frame: saved ones are deleted from storage right away.
     const cloudIds = uploaded.map((f) => f.cloudId).filter((x): x is string => !!x);
-    if (cloudIds.length) setPendingDeletes((d) => [...d, ...cloudIds]);
+    for (const f of uploaded) removedFrames.current.add(f.id);
+    if (cloudIds.length) void deleteFromStorage(cloudIds);
     const ids = new Set(uploaded.map((f) => f.id));
     setUploaded([]);
     setAnnoStore((s) => Object.fromEntries(Object.entries(s).filter(([k]) => !ids.has(k))));
     setActiveUpload(null);
-  }, [t, uploaded]);
+  }, [deleteFromStorage, t, uploaded]);
 
   // ── Per-user storage: load on open, Save button / Ctrl+S ──
+  // Saved frames load in parallel (LOAD_CONCURRENCY at a time) and appear as soon as each is ready,
+  // in the saved order; the first one opens without waiting for the rest.
   useEffect(() => {
     let cancelled = false;
     (async () => {
+      setDatasetBusy(t('Loading saved frames…', 'Đang tải frame đã lưu…'));
       try {
         const clouds = await listSavedClouds();
-        if (cancelled || !clouds.length) return;
-        const frames: UploadedFrame[] = [];
-        const store: Record<string, Box3D[]> = {};
-        const snap: Record<string, string> = {};
-        const errors: string[] = [];
-        for (let i = 0; i < clouds.length; i++) {
-          if (cancelled) return;
-          setDatasetBusy(t(`Loading saved frame ${i + 1}/${clouds.length}…`, `Đang tải frame đã lưu ${i + 1}/${clouds.length}…`));
-          try {
-            const frame = await loadSavedFrame(clouds[i]);
-            const boxes = clouds[i].labels ? await loadLabels(clouds[i].id) : [];
-            frames.push(frame);
-            store[frame.id] = boxes;
-            snap[frame.id] = JSON.stringify(boxes);
-          } catch (err) {
-            errors.push(`${clouds[i].file_name}: ${err instanceof Error ? err.message : String(err)}`);
-          }
-        }
         if (cancelled) return;
-        setUploaded((u) => [...frames, ...u]);
-        setAnnoStore((s) => ({ ...store, ...s }));
-        setSavedLabels((s) => ({ ...s, ...snap }));
-        setActiveUpload((cur) => cur ?? frames[0]?.id ?? null);
+        setListing(false);
+        if (!clouds.length) return;
+        setLoadProgress({ done: 0, total: clouds.length });
+        const slots: (UploadedFrame | null)[] = new Array(clouds.length).fill(null);
+        const savedIds = new Set(clouds.map((c) => `pc_${c.id}`));
+        const errors: string[] = [];
+        let done = 0;
+        let next = 0;
+        const publish = () => {
+          const ready = slots.filter((f): f is UploadedFrame => !!f && !removedFrames.current.has(f.id));
+          setUploaded((u) => [...ready, ...u.filter((f) => !savedIds.has(f.id))]);
+          setActiveUpload((cur) => cur ?? ready[0]?.id ?? null);
+        };
+        const worker = async () => {
+          while (!cancelled && next < clouds.length) {
+            const i = next++;
+            const c = clouds[i];
+            try {
+              const [frame, boxes] = await Promise.all([loadSavedFrame(c), c.labels ? loadLabels(c.id) : Promise.resolve([] as Box3D[])]);
+              if (cancelled) return;
+              slots[i] = frame;
+              setAnnoStore((s) => (frame.id in s ? s : { ...s, [frame.id]: boxes }));
+              setSavedLabels((s) => ({ ...s, [frame.id]: JSON.stringify(boxes) }));
+              publish();
+            } catch (err) {
+              errors.push(`${c.file_name}: ${err instanceof Error ? err.message : String(err)}`);
+            }
+            done++;
+            if (!cancelled) {
+              setLoadProgress({ done, total: clouds.length });
+              setDatasetBusy(t(`Loading saved frames ${done}/${clouds.length}…`, `Đang tải frame đã lưu ${done}/${clouds.length}…`));
+            }
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(LOAD_CONCURRENCY, clouds.length) }, worker));
+        if (cancelled) return;
+        const loaded = slots.filter(Boolean).length;
         setDatasetMsg(
           t(
-            `Loaded ${frames.length} saved frame(s)${errors.length ? ` · ${errors.length} error(s): ${errors[0]}` : ''}`,
-            `Đã tải ${frames.length} frame đã lưu${errors.length ? ` · ${errors.length} lỗi: ${errors[0]}` : ''}`,
+            `Loaded ${loaded} saved frame(s)${errors.length ? ` · ${errors.length} error(s): ${errors[0]}` : ''}`,
+            `Đã tải ${loaded} frame đã lưu${errors.length ? ` · ${errors.length} lỗi: ${errors[0]}` : ''}`,
           ),
         );
       } catch (err) {
         if (!cancelled) setDatasetMsg(`${t('Could not load saved data', 'Không tải được dữ liệu đã lưu')}: ${err instanceof Error ? err.message : String(err)}`);
       } finally {
-        if (!cancelled) setDatasetBusy('');
+        if (!cancelled) {
+          setListing(false);
+          setDatasetBusy('');
+          setLoadProgress(null);
+        }
       }
     })();
     return () => {
@@ -545,8 +675,8 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
       pendingDeletes.length &&
       !window.confirm(
         t(
-          `Delete ${pendingDeletes.length} removed frame(s) and their labels from your storage? This cannot be undone.`,
-          `Xoá vĩnh viễn ${pendingDeletes.length} frame đã gỡ cùng nhãn của chúng khỏi kho lưu trữ của bạn?`,
+          `Retry deleting ${pendingDeletes.length} removed frame(s) and their labels from your storage? This cannot be undone.`,
+          `Thử lại xoá vĩnh viễn ${pendingDeletes.length} frame đã gỡ cùng nhãn của chúng khỏi kho lưu trữ của bạn?`,
         ),
       )
     )
@@ -573,6 +703,10 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
           setDatasetBusy(t(`Uploading ${i + 1}/${frames.length}: ${f.fileName}`, `Đang tải lên ${i + 1}/${frames.length}: ${f.fileName}`));
           try {
             const id = await uploadFrame(f);
+            if (removedFrames.current.has(f.id)) {
+              await deleteFromStorage([id], false);
+              continue;
+            }
             cloudId = id;
             uploadedN++;
             setUploaded((u) => u.map((x) => (x.id === f.id ? { ...x, cloudId: id, source: undefined } : x)));
@@ -703,6 +837,14 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
 
   return (
     <div className="studio-ui h-screen w-screen flex flex-col bg-[#121619] text-slate-100 overflow-hidden select-none">
+      {/* Full-screen loader: deleting frames, saving new files, or loading every saved frame */}
+      {deleteProgress ? (
+        <StudioLoader progress={deleteProgress} mode="delete" />
+      ) : uploadProgress ? (
+        <StudioLoader progress={uploadProgress} mode="upload" detail={uploadProgress.detail} />
+      ) : (
+        loadProgress && <StudioLoader progress={loadProgress} />
+      )}
       {/* TOP CHROME BAR */}
       <header className="h-11 shrink-0 bg-[#121619] border-b border-[#343a3f] px-3 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -788,6 +930,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
                     exportFormat={exportFormat}
                     onExportFormat={setExportFormat}
                     busy={datasetBusy}
+                    progress={loadProgress}
                     message={datasetMsg}
                     labelClasses={labelClasses}
                     onLabelClasses={updateLabelClasses}
@@ -911,6 +1054,14 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
               </div>
             </div>
           )}
+          {loadProgress && activeFrame && (
+            <div className="absolute top-0 left-0 right-0 z-20 h-0.5 bg-[#21272a] pointer-events-none" aria-hidden>
+              <div
+                className="h-full bg-acc transition-[width] duration-300"
+                style={{ width: `${loadProgress.total ? (100 * loadProgress.done) / loadProgress.total : 5}%` }}
+              />
+            </div>
+          )}
           {activeFrame ? (
           <>
             <AnnotationWorkspace
@@ -932,6 +1083,30 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
             />
 
           </>
+          ) : listing ? (
+            <div className="flex-1" aria-busy="true" />
+          ) : loadProgress ? (
+            <div className="flex-1 flex items-center justify-center p-6" role="status" aria-live="polite">
+              <div className="max-w-sm w-full flex flex-col items-center text-center gap-4 px-6 py-10">
+                <Loader2 className="w-10 h-10 text-acc animate-spin" />
+                <div className="text-sm font-semibold text-white">{t('Loading your dataset…', 'Đang tải dataset của bạn…')}</div>
+                <div className="w-full h-1.5 rounded-full bg-[#21272a] overflow-hidden">
+                  {loadProgress.total ? (
+                    <div
+                      className="h-full bg-acc transition-[width] duration-300"
+                      style={{ width: `${(100 * loadProgress.done) / loadProgress.total}%` }}
+                    />
+                  ) : (
+                    <div className="h-full w-1/3 bg-acc animate-loading-bar" />
+                  )}
+                </div>
+                <div className="text-[11px] font-mono-tech text-[#a2a9b0]">
+                  {loadProgress.total
+                    ? t(`${loadProgress.done} / ${loadProgress.total} frames`, `${loadProgress.done} / ${loadProgress.total} frame`)
+                    : t('Fetching the frame list…', 'Đang lấy danh sách frame…')}
+                </div>
+              </div>
+            </div>
           ) : (
             <div className="flex-1 flex items-center justify-center p-6">
               <div className="max-w-md w-full flex flex-col items-center text-center gap-3 px-6 py-10 rounded-sm border-2 border-dashed border-[#343a3f]">

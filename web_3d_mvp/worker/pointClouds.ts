@@ -186,7 +186,10 @@ async function download(env: Env, userId: string, id: string): Promise<Response>
     headers: {
       'Content-Type': 'application/octet-stream',
       'Content-Length': String(obj.size),
-      'Cache-Control': 'private, no-store',
+      // A cloud's bytes never change for its id (a new upload gets a new id), so the browser may
+      // keep them: a reload then reads frames from the local cache instead of R2.
+      'Cache-Control': 'private, max-age=31536000, immutable',
+      ETag: obj.httpEtag,
       'X-Content-Type-Options': 'nosniff',
     },
   });

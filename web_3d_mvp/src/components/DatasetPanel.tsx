@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Upload, FolderUp, Sparkles, PackageOpen, X, FileJson, Tags, Save, Trash2 } from 'lucide-react';
+import { Upload, FolderUp, Sparkles, PackageOpen, X, FileJson, Tags, Save, Trash2, Loader2 } from 'lucide-react';
 import type { UploadedFrame } from '../lib/pointCloudIO';
 import { EXPORT_FORMATS, type ExportFormat } from '../lib/exportFormats';
 import { useI18n } from '../i18n';
@@ -21,13 +21,15 @@ interface DatasetPanelProps {
   onImportLabelsAll: (files: File[]) => void;
   onSelect: (id: string) => void;
   onRemove: (id: string) => void;
-  /** Removes every frame (asks for confirmation; saved frames are deleted on the next Save). */
+  /** Removes every frame (asks for confirmation; saved frames are deleted from storage at once). */
   onRemoveAll: () => void;
   onAutoLabelAll: () => void;
   onExport: () => void;
   exportFormat: ExportFormat;
   onExportFormat: (f: ExportFormat) => void;
   busy: string;
+  /** Loading of the saved dataset: frames done / total (total 0 while the list is fetched). */
+  progress?: { done: number; total: number } | null;
   message: string;
   /** Label classes the annotator can pick for this dataset. */
   labelClasses: string[];
@@ -55,6 +57,7 @@ export const DatasetPanel: React.FC<DatasetPanelProps> = ({
   exportFormat,
   onExportFormat,
   busy,
+  progress,
   message,
   labelClasses,
   onLabelClasses,
@@ -302,7 +305,21 @@ export const DatasetPanel: React.FC<DatasetPanelProps> = ({
         </button>
       </div>
       {(busy || message) && (
-        <div className={`text-[11px] font-mono-tech leading-relaxed ${busy ? 'text-acc' : 'text-ok'}`}>{busy || message}</div>
+        <div className={`text-[11px] font-mono-tech leading-relaxed ${busy ? 'text-acc' : 'text-ok'}`} role="status" aria-live="polite">
+          <div className="flex items-center gap-1.5">
+            {busy && <Loader2 className="w-3 h-3 shrink-0 animate-spin" />}
+            <span className="min-w-0">{busy || message}</span>
+          </div>
+          {busy && progress && (
+            <div className="mt-1 h-1 rounded-full bg-[#21272a] overflow-hidden">
+              {progress.total ? (
+                <div className="h-full bg-acc transition-[width] duration-300" style={{ width: `${(100 * progress.done) / progress.total}%` }} />
+              ) : (
+                <div className="h-full w-1/3 bg-acc animate-loading-bar" />
+              )}
+            </div>
+          )}
+        </div>
       )}
     </div>
   );
