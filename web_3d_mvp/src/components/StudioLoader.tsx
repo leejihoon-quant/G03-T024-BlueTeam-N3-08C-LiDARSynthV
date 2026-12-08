@@ -22,10 +22,8 @@ export const StudioLoader: React.FC<{
   return (
     <div className="studio-loader fixed inset-0 z-50 flex flex-col bg-[#05080b] text-white select-none" role="status" aria-live="polite">
       {/* Header */}
-      <header className="h-[72px] shrink-0 flex items-center gap-3 px-8 border-b border-[#1a2026]">
-        <img src="/brand/logo-wordmark.png" alt="LiDARSynthV" className="h-8 w-auto" draggable={false} />
-        <span className="text-xl font-medium text-slate-200">Studio</span>
-      </header>
+      <header className="h-[72px] shrink-0 flex items-center gap-3 px-8 border-b border-[#1a2026]" aria-hidden />
+
 
       <div className="flex-1 min-h-0 flex">
         {/* Left panel skeleton */}
