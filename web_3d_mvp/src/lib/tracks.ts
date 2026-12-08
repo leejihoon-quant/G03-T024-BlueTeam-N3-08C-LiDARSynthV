@@ -11,9 +11,40 @@ import { normalizeYaw } from './geometry';
 
 type Store = Record<string, Box3D[]>;
 
+/** Sensor pose of a frame in a fixed world frame (from the dataset's ego poses): position (m) and heading (rad). */
+export interface FramePose {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}
+export type Poses = Record<string, FramePose | undefined>;
+
+const toWorld = (b: Box3D, p: FramePose): Box3D => {
+  const c = Math.cos(p.yaw);
+  const s = Math.sin(p.yaw);
+  return { ...b, cx: p.x + b.cx * c - b.cy * s, cy: p.y + b.cx * s + b.cy * c, cz: b.cz + p.z, yaw: normalizeYaw(b.yaw + p.yaw) };
+};
+const toFrame = (b: Box3D, p: FramePose): Box3D => {
+  const c = Math.cos(p.yaw);
+  const s = Math.sin(p.yaw);
+  const dx = b.cx - p.x;
+  const dy = b.cy - p.y;
+  return { ...b, cx: dx * c + dy * s, cy: -dx * s + dy * c, cz: b.cz - p.z, yaw: normalizeYaw(b.yaw - p.yaw) };
+};
+const round = (b: Box3D): Box3D => ({
+  ...b,
+  cx: Number(b.cx.toFixed(3)),
+  cy: Number(b.cy.toFixed(3)),
+  cz: Number(b.cz.toFixed(3)),
+  yaw: Number(b.yaw.toFixed(4)),
+});
+
 const POSE_KEYS = ['cx', 'cy', 'cz', 'dx', 'dy', 'dz', 'yaw'] as const;
 
-const sameBox = (a: Box3D, b: Box3D) => a.class === b.class && POSE_KEYS.every((k) => a[k] === b[k]);
+const sameAttrs = (a: Box3D, b: Box3D) => JSON.stringify(a.attributes ?? {}) === JSON.stringify(b.attributes ?? {});
+// an attribute change is an edit too: it becomes a keyframe and carries on to the next keyframe (CVAT "mutable")
+const sameBox = (a: Box3D, b: Box3D) => a.class === b.class && POSE_KEYS.every((k) => a[k] === b[k]) && sameAttrs(a, b);
 
 const byTrack = (boxes: Box3D[]) => {
   const m = new Map<string, Box3D>();
@@ -59,7 +90,10 @@ function setTrackBox(list: Box3D[], trackId: string, box: Box3D | null): Box3D[]
 }
 
 /** Rebuild the non-keyframe boxes of one track from its keyframes, over frames first..last. */
-function propagate(store: Store, order: string[], trackId: string, lastIdx: number): Store {
+function propagate(store: Store, order: string[], trackId: string, lastIdx: number, poses: Poses = {}): Store {
+  // With ego poses for every frame involved the track is interpolated in the world frame, so an object that
+  // stands still stays still while the ego drives past (CVAT interpolates in each frame's own coordinates).
+  const posed = order.every((fid) => !!poses[fid]);
   const keys: { i: number; box: Box3D }[] = [];
   order.forEach((fid, i) => {
     const b = (store[fid] ?? []).find((x) => x.track_id === trackId && x.keyframe);
@@ -78,7 +112,12 @@ function propagate(store: Store, order: string[], trackId: string, lastIdx: numb
       else {
         const prev = keys[(k1 < 0 ? keys.length : k1) - 1];
         const next = k1 >= 0 ? keys[k1] : null;
-        const base = next ? interpolate(prev.box, next.box, (i - prev.i) / (next.i - prev.i)) : { ...prev.box };
+        let base: Box3D;
+        if (posed) {
+          const pa = toWorld(prev.box, poses[order[prev.i]]!);
+          const w = next ? interpolate(pa, toWorld(next.box, poses[order[next.i]]!), (i - prev.i) / (next.i - prev.i)) : pa;
+          base = round(toFrame(w, poses[fid]!));
+        } else base = next ? interpolate(prev.box, next.box, (i - prev.i) / (next.i - prev.i)) : { ...prev.box };
         box = { ...base, id: trackId, track_id: trackId, keyframe: false };
       }
     }
@@ -94,7 +133,7 @@ function propagate(store: Store, order: string[], trackId: string, lastIdx: numb
  * - a deleted track box ends the track on this frame (it is removed here and on later frames).
  * Frames outside `order` (not part of the uploaded sequence) are stored as-is.
  */
-export function applyFrameEdit(store: Store, order: string[], frameId: string, next: Box3D[]): Store {
+export function applyFrameEdit(store: Store, order: string[], frameId: string, next: Box3D[], poses: Poses = {}): Store {
   const prev = store[frameId] ?? [];
   const idx = order.indexOf(frameId);
   if (idx < 0) return { ...store, [frameId]: next };
@@ -131,7 +170,86 @@ export function applyFrameEdit(store: Store, order: string[], frameId: string, n
         out[fid] = list.map((b) => (b.track_id === tid ? { ...b, class: cls } : b));
       }
     });
-    out = propagate(out, order, tid, lastIdx);
+    out = propagate(out, order, tid, lastIdx, poses);
+  });
+  return out;
+}
+
+/** First and last frame index of a track, and the indices of its keyframes. */
+export function trackSpan(store: Store, order: string[], trackId: string): { start: number; end: number; keys: number[] } | null {
+  let start = -1;
+  let end = -1;
+  const keys: number[] = [];
+  order.forEach((fid, i) => {
+    const b = (store[fid] ?? []).find((x) => x.track_id === trackId);
+    if (!b) return;
+    if (start < 0) start = i;
+    end = i;
+    if (b.keyframe) keys.push(i);
+  });
+  return start < 0 ? null : { start, end, keys };
+}
+
+/**
+ * Make a track run exactly from frame `start` to frame `end` (indices into `order`), like setting a CVAT track's
+ * first frame and marking it "outside" after the last: keyframes outside the range are dropped, the pose at each
+ * new end is pinned as a keyframe (held from the nearest keyframe when the range grows), and the frames in
+ * between are re-interpolated.
+ */
+export function setTrackRange(store: Store, order: string[], trackId: string, start: number, end: number, poses: Poses = {}): Store {
+  const span = trackSpan(store, order, trackId);
+  if (!span || start > end) return store;
+  const s0 = Math.max(0, Math.min(order.length - 1, start));
+  const e0 = Math.max(s0, Math.min(order.length - 1, end));
+  const boxAt = (i: number) => (store[order[i]] ?? []).find((b) => b.track_id === trackId) ?? null;
+  const posed = order.every((fid) => !!poses[fid]);
+  // pose to pin at frame i: the track's box there, else the nearest one held (in the world frame if known)
+  const pinAt = (i: number): Box3D => {
+    const own = i >= span.start && i <= span.end ? boxAt(i) : null;
+    if (own) return { ...own, keyframe: true };
+    const j = i < span.start ? span.start : span.end;
+    const src = boxAt(j)!;
+    const moved = posed ? round(toFrame(toWorld(src, poses[order[j]]!), poses[order[i]]!)) : { ...src };
+    return { ...moved, keyframe: true };
+  };
+  const first = pinAt(s0);
+  const last = pinAt(e0);
+  let out: Store = { ...store };
+  order.forEach((fid, i) => {
+    const list = out[fid] ?? [];
+    if (i < s0 || i > e0) out[fid] = setTrackBox(list, trackId, null);
+    else if (i === s0) out[fid] = setTrackBox(list, trackId, first);
+    else if (i === e0) out[fid] = setTrackBox(list, trackId, last);
+  });
+  out = propagate(out, order, trackId, e0, poses);
+  return out;
+}
+
+/**
+ * Ground speed (m/s) of every track on frame `idx`, from its positions on the neighbouring frames (world frame
+ * when ego poses are known). `times` are frame timestamps in seconds; without them `dt` is assumed.
+ */
+export function trackSpeeds(store: Store, order: string[], idx: number, poses: Poses = {}, times: (number | undefined)[] = [], dt = 0.1): Record<string, number> {
+  const out: Record<string, number> = {};
+  const here = store[order[idx]] ?? [];
+  here.forEach((b) => {
+    if (!b.track_id) return;
+    const at = (i: number) => {
+      if (i < 0 || i >= order.length) return null;
+      const x = (store[order[i]] ?? []).find((y) => y.track_id === b.track_id);
+      if (!x) return null;
+      const p = poses[order[i]];
+      return p ? toWorld(x, p) : x;
+    };
+    const a = at(idx - 1) ?? at(idx);
+    const c = at(idx + 1) ?? at(idx);
+    const ia = at(idx - 1) ? idx - 1 : idx;
+    const ic = at(idx + 1) ? idx + 1 : idx;
+    if (!a || !c || ia === ic) return;
+    const ta = times[ia];
+    const tc = times[ic];
+    const span = ta !== undefined && tc !== undefined && tc > ta ? tc - ta : (ic - ia) * dt;
+    out[b.track_id] = Math.hypot(c.cx - a.cx, c.cy - a.cy) / span;
   });
   return out;
 }

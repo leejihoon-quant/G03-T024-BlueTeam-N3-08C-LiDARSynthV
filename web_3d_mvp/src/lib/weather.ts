@@ -5,18 +5,18 @@
  *  - Fog extinction (Koschmieder: alpha = 3.912 / visibility)
  *  - Wet-road specular dropout + intensity loss on ground returns
  *  - Near-field raindrop backscatter returns
- *  - Tire spray plumes behind vehicles
+ *  - Tyre spray: per-vehicle-type plumes ray-marched along the lasers (speed, water film, range, occlusion)
  *  - Sensor max-range cut
  *  - Inserted objects: real returns from the object bank + range-image (z-buffer) occlusion, both ways
  */
 import type { Box3D, ColorMode } from '../types';
 import { bankPointsWorld } from './objectBank';
+import { BEAM_CELLS, beamCell, sprayReturns } from './lidarSim';
 import {
   STRIDE,
   getGround,
   hash01,
   isEgoPoint,
-  localDeltaToWorld,
 } from './geometry';
 
 export interface WeatherSim {
@@ -65,6 +65,8 @@ export function halfPowerRange(w: WeatherSim): number {
 export interface CloudStats {
   /** Per inserted box: bank returns before, and returns left after occlusion and weather. */
   perInserted: Record<string, { raw: number; kept: number }>;
+  /** Per box id: tyre-spray returns behind it. */
+  perSpray: Record<string, number>;
   raw: number;
   kept: number;
   droppedWeather: number;
@@ -157,6 +159,7 @@ export function buildCloud({ buf, colorMode, weather: w, inserted, sprayBoxes, e
     spray: 0,
     inserted: 0,
     perInserted: {},
+    perSpray: {},
   };
 
   const push = (x: number, y: number, z: number, r: number, g: number, b: number, intensity: number, label: number) => {
@@ -273,21 +276,34 @@ export function buildCloud({ buf, colorMode, weather: w, inserted, sprayBoxes, e
     }
   }
 
-  // 4) Tire spray plumes behind vehicles on a wet road
-  if (w.spray && w.rainMmH > 5 && w.wetRoad > 0) {
-    sprayBoxes.forEach((b, bi) => {
-      if (b.class !== 'car' && b.class !== 'truck' && b.class !== 'motorbike') return;
-      if (Math.hypot(b.cx, b.cy) > 35) return;
-      const n = Math.round(w.wetRoad * Math.min(1, w.rainMmH / 50) * (b.class === 'motorbike' ? 70 : 160));
-      const gz = ground.at(b.cx, b.cy);
-      for (let k = 0; k < n; k++) {
-        const s = bi * 1000 + k * 4;
-        const back = b.dx / 2 + hash01(s) * 2.6;
-        const lat = (hash01(s + 1) - 0.5) * b.dy * (1 + back / 3);
-        const [wx, wy] = localDeltaToWorld(b.yaw, -back, lat);
-        const z = gz + 0.05 - Math.log(1 - hash01(s + 2) * 0.95) * 0.25;
-        const c = colorMode === 'cinema' ? [0.4, 0.85, 1] : C_SPRAY;
-        push(b.cx + wx, b.cy + wy, Math.min(z, gz + 1.2), c[0], c[1], c[2], 0.03 + hash01(s + 3) * 0.08, 4);
+  // 4) Tyre spray: droplet plumes behind each wheel, ray-marched along the real lasers (lidarSim.ts).
+  //    Every vehicle class has its own wheel layout and plume; a nearer surface on the same laser hides it.
+  if (w.spray && w.rainMmH > 2 && w.wetRoad > 0) {
+    const rangeImage = new Float32Array(BEAM_CELLS).fill(Infinity);
+    for (let k = 0; k < pos.length; k += 3) {
+      // pos is Three.js (x, z, -y): back to the sensor frame
+      const x = pos[k];
+      const y = -pos[k + 2];
+      const z = pos[k + 1];
+      const cell = beamCell(x, y, z);
+      if (cell < 0) continue;
+      const d = Math.hypot(x, y, z);
+      if (d < rangeImage[cell]) rangeImage[cell] = d;
+    }
+    const plumes = sprayReturns({
+      boxes: sprayBoxes,
+      rainMmH: w.rainMmH,
+      wetRoad: w.wetRoad,
+      groundAt: ground.at,
+      rangeImage,
+      alpha,
+      maxRange: w.maxRange,
+    });
+    const c = colorMode === 'cinema' ? [0.4, 0.85, 1] : C_SPRAY;
+    plumes.forEach((pts, id) => {
+      stats.perSpray[id] = pts.length / 4;
+      for (let k = 0; k < pts.length; k += 4) {
+        push(pts[k], pts[k + 1], pts[k + 2], c[0], c[1], c[2], pts[k + 3], 4);
         stats.spray++;
       }
     });

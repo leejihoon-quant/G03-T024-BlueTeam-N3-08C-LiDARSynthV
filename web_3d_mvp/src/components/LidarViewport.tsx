@@ -1,7 +1,14 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import type { Box3D, CameraPreset, ColorMode, DetectorView } from '../types';
+import type {
+  Box3D,
+  CameraPreset,
+  ColorMode,
+  DetectorView,
+  PhysicsControls,
+  StudioTool,
+} from '../types';
 import { EGO_BOX, classColor, getGround, matchDetections } from '../lib/geometry';
 import { buildCloud, DEFAULT_WEATHER, type CloudStats, type WeatherSim } from '../lib/weather';
 
@@ -21,6 +28,8 @@ interface LidarViewportProps {
   predE0: Box3D[];
   predE5: Box3D[];
   extraBoxes: Box3D[];
+  /** Boxes that throw tyre spray; defaults to ground truth + extraBoxes. */
+  sprayBoxes?: Box3D[];
   /** Insert tool: draw the target range as a ring on the ground (m). */
   rangeRing?: number | null;
   colorMode: ColorMode;
@@ -29,7 +38,14 @@ interface LidarViewportProps {
   pointSize: number;
   /** Shortcut for the rain rate; `weather` overrides it. */
   liveRainMmH?: number;
+  /** Synth & Draw studio physics panel; mapped onto the weather sim when provided. */
+  physics?: PhysicsControls;
   weather?: Partial<WeatherSim>;
+  activeTool?: StudioTool;
+  selectedBoxId?: string | null;
+  onPlaceObject?: (cls: 'motorbike' | 'pedestrian' | 'car', x: number, y: number) => void;
+  onDrawBoxComplete?: (box: { cx: number; cy: number; dx: number; dy: number }) => void;
+  onPointCountChange?: (count: number) => void;
   syncCamera?: CameraSyncState | null;
   onCameraMove?: (state: CameraSyncState) => void;
   showEgoCar?: boolean;
@@ -45,9 +61,16 @@ interface LidarViewportProps {
   cursor?: 'grab' | 'crosshair';
 }
 
-// LiDAR (x, y, z-up) -> Three.js (x, y-up, z = -y_lidar)
+const GROUND_Y = -1.75;
+
+// Convert LiDAR (x-forward, y-left, z-up) -> Three.js (x-right, y-up, z-back)
 function lidarToThree(x: number, y: number, z: number): [number, number, number] {
   return [x, z, -y];
+}
+
+// Inverse: Three.js (tx, ty, tz) -> LiDAR (x, y, z)
+function threeToLidar(tx: number, ty: number, tz: number): [number, number, number] {
+  return [tx, -tz, ty];
 }
 
 const COLOR_E0 = 0x937af6; // violet
@@ -58,19 +81,32 @@ function hexOf(css: string): number {
   return parseInt(css.replace('#', ''), 16);
 }
 
+function getToolDims(tool: StudioTool): { dx: number; dy: number; dz: number; color: number } {
+  if (tool === 'place_motorbike') return { dx: 2.0, dy: 0.85, dz: 1.52, color: 0x6cc495 };
+  if (tool === 'place_pedestrian') return { dx: 0.7, dy: 0.7, dz: 1.72, color: 0xf0a0c0 };
+  return { dx: 4.5, dy: 1.95, dz: 1.6, color: 0xe9c46a };
+}
+
 export const LidarViewport: React.FC<LidarViewportProps> = ({
   pointsBuffer,
   gtBoxes,
   predE0,
   predE5,
   extraBoxes,
+  sprayBoxes,
   rangeRing = null,
   colorMode,
   detectorView,
   cameraPreset,
   pointSize,
   liveRainMmH,
+  physics,
   weather,
+  activeTool = 'orbit',
+  selectedBoxId = null,
+  onPlaceObject,
+  onDrawBoxComplete,
+  onPointCountChange,
   syncCamera,
   onCameraMove,
   showEgoCar = true,
@@ -89,7 +125,12 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
   const controlsRef = useRef<OrbitControls | null>(null);
   const pointsGroupRef = useRef<THREE.Group | null>(null);
   const boxesGroupRef = useRef<THREE.Group | null>(null);
+  const overlayGroupRef = useRef<THREE.Group | null>(null);
+
   const presetRef = useRef<CameraPreset>(cameraPreset);
+  const activeToolRef = useRef<StudioTool>(activeTool);
+  const onPlaceRef = useRef(onPlaceObject);
+  const onDrawRef = useRef(onDrawBoxComplete);
   const isApplyingSyncRef = useRef<boolean>(false);
   const onPickRef = useRef(onPick);
   const onStatsRef = useRef(onStats);
@@ -100,22 +141,35 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
   const focusRef = useRef(focus);
   focusRef.current = focus;
   presetRef.current = cameraPreset;
+  activeToolRef.current = activeTool;
+  onPlaceRef.current = onPlaceObject;
+  onDrawRef.current = onDrawBoxComplete;
   onPickRef.current = onPick;
   onStatsRef.current = onStats;
 
+  // The Synth & Draw physics panel (legacy `physics` prop) maps onto the weather sim so the
+  // interactive placement tool and the weather/annotate pipeline share one point-cloud engine.
+  // Priority (lowest to highest): DEFAULT_WEATHER -> liveRainMmH -> physics -> weather.
   const sim: WeatherSim = useMemo(
     () => ({
       ...DEFAULT_WEATHER,
       ...(liveRainMmH !== undefined ? { rainMmH: liveRainMmH } : {}),
+      ...(physics
+        ? {
+            rainMmH: physics.rainMmH,
+            wetRoad: physics.wetRoadLevel,
+            spray: physics.enableSpray,
+          }
+        : {}),
       ...weather,
     }),
-    [liveRainMmH, weather],
+    [liveRainMmH, physics, weather],
   );
   const simRef = useRef(sim);
   simRef.current = sim;
   const simKey = JSON.stringify(sim);
 
-  // Initialize pure #000000 Foxglove/Cinema Three.js scene
+  // Initialize pure #000000 Foxglove/Cinema Three.js scene + ground-plane raycaster
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -182,7 +236,7 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
       const pts: THREE.Vector3[] = [];
       for (let i = 0; i <= segs; i++) {
         const a = (i / segs) * Math.PI * 2;
-        pts.push(new THREE.Vector3(Math.cos(a) * r, -1.75, Math.sin(a) * r));
+        pts.push(new THREE.Vector3(Math.cos(a) * r, GROUND_Y, Math.sin(a) * r));
       }
       const geom = new THREE.BufferGeometry().setFromPoints(pts);
       scene.add(new THREE.Line(geom, new THREE.LineBasicMaterial({ color, transparent: true, opacity: op })));
@@ -222,7 +276,8 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
 
     const pointsGroup = new THREE.Group();
     const boxesGroup = new THREE.Group();
-    scene.add(pointsGroup, boxesGroup);
+    const overlayGroup = new THREE.Group();
+    scene.add(pointsGroup, boxesGroup, overlayGroup);
 
     // Animated falling rain streaks (visual only; the LiDAR effect lives in buildCloud)
     const MAX_DROPS = 4000;
@@ -247,16 +302,153 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
     controlsRef.current = controls;
     pointsGroupRef.current = pointsGroup;
     boxesGroupRef.current = boxesGroup;
+    overlayGroupRef.current = overlayGroup;
 
-    // Click picking (ignored when the pointer moved = orbit drag)
+    // Interactive ground-plane raycasting for Click-to-Place and Drag-to-Draw 3D Boxes
     const raycaster = new THREE.Raycaster();
+    const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -GROUND_Y);
+    const hitPoint = new THREE.Vector3();
+    let dragStart: THREE.Vector3 | null = null;
+
+    const getGroundHit = (e: PointerEvent): THREE.Vector3 | null => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      const ndc = new THREE.Vector2(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1,
+      );
+      raycaster.setFromCamera(ndc, camera);
+      const ok = raycaster.ray.intersectPlane(groundPlane, hitPoint);
+      if (!ok) return null;
+      if (Math.hypot(hitPoint.x, hitPoint.z) > 60) return null;
+      return hitPoint.clone();
+    };
+
+    const clearOverlay = () => {
+      while (overlayGroup.children.length > 0) {
+        const ch = overlayGroup.children[0];
+        overlayGroup.remove(ch);
+      }
+    };
+
+    const showGhostBox = (cx: number, cy: number, dx: number, dy: number, dz: number, color: number) => {
+      clearOverlay();
+      const geom = new THREE.BoxGeometry(dx, dz, dy);
+      const wire = new THREE.LineSegments(
+        new THREE.EdgesGeometry(geom),
+        new THREE.LineBasicMaterial({ color }),
+      );
+      const fill = new THREE.Mesh(
+        geom,
+        new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.24 }),
+      );
+      const g = new THREE.Group();
+      g.add(wire, fill);
+      const [tx, ty, tz] = lidarToThree(cx, cy, GROUND_Y + dz * 0.5);
+      g.position.set(tx, ty, tz);
+      overlayGroup.add(g);
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      const tool = activeToolRef.current;
+      if (tool === 'orbit') {
+        clearOverlay();
+        return;
+      }
+      const pt = getGroundHit(e);
+      if (!pt) {
+        clearOverlay();
+        return;
+      }
+      if (tool === 'draw_box') {
+        if (dragStart) {
+          const [sx, sy] = threeToLidar(dragStart.x, GROUND_Y, dragStart.z);
+          const [ex, ey] = threeToLidar(pt.x, GROUND_Y, pt.z);
+          const cx = (sx + ex) * 0.5;
+          const cy = (sy + ey) * 0.5;
+          const dx = Math.max(0.4, Math.abs(ex - sx));
+          const dy = Math.max(0.4, Math.abs(ey - sy));
+          showGhostBox(cx, cy, dx, dy, 1.65, 0x00e0ff);
+        } else {
+          const [lx, ly] = threeToLidar(pt.x, GROUND_Y, pt.z);
+          showGhostBox(lx, ly, 0.5, 0.5, 0.15, 0x00e0ff);
+        }
+      } else {
+        const [lx, ly] = threeToLidar(pt.x, GROUND_Y, pt.z);
+        const dims = getToolDims(tool);
+        showGhostBox(lx, ly, dims.dx, dims.dy, dims.dz, dims.color);
+      }
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.button !== 0) return; // Left-click only; right-click still orbits
+      const tool = activeToolRef.current;
+      if (tool === 'orbit') return;
+      const pt = getGroundHit(e);
+      if (!pt) return;
+
+      if (tool === 'draw_box') {
+        dragStart = pt;
+      } else {
+        const [lx, ly] = threeToLidar(pt.x, GROUND_Y, pt.z);
+        const cls =
+          tool === 'place_motorbike'
+            ? 'motorbike'
+            : tool === 'place_pedestrian'
+              ? 'pedestrian'
+              : 'car';
+        onPlaceRef.current?.(cls, Number(lx.toFixed(2)), Number(ly.toFixed(2)));
+      }
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      if (e.button !== 0) return;
+      if (activeToolRef.current === 'draw_box' && dragStart) {
+        const pt = getGroundHit(e);
+        if (pt) {
+          const [sx, sy] = threeToLidar(dragStart.x, GROUND_Y, dragStart.z);
+          const [ex, ey] = threeToLidar(pt.x, GROUND_Y, pt.z);
+          const dx = Math.max(0.6, Math.abs(ex - sx));
+          const dy = Math.max(0.6, Math.abs(ey - sy));
+          const cx = (sx + ex) * 0.5;
+          const cy = (sy + ey) * 0.5;
+          onDrawRef.current?.({
+            cx: Number(cx.toFixed(2)),
+            cy: Number(cy.toFixed(2)),
+            dx: Number(dx.toFixed(2)),
+            dy: Number(dy.toFixed(2)),
+          });
+        }
+        dragStart = null;
+        clearOverlay();
+      }
+    };
+
+    const onPointerLeave = () => {
+      dragStart = null;
+      clearOverlay();
+    };
+
+    const dom = renderer.domElement;
+    dom.addEventListener('pointermove', onPointerMove);
+    dom.addEventListener('pointerdown', onPointerDown);
+    dom.addEventListener('pointerup', onPointerUp);
+    dom.addEventListener('pointerleave', onPointerLeave);
+
+    // Click picking for object/ground selection (annotate & detector views). Uses its own
+    // raycaster (the ground-plane one above is reserved for the authoring tool) and is only
+    // active while the orbit tool is selected, so it never fights the place/draw tool above.
+    const pickRaycaster = new THREE.Raycaster();
     let downXY: [number, number] | null = null;
     let lastClick: { t: number; x: number; y: number } | null = null;
     const onDown = (e: PointerEvent) => {
+      if (activeToolRef.current !== 'orbit') return;
       downXY = [e.clientX, e.clientY];
     };
     const onUp = (e: PointerEvent) => {
-      if (!downXY || !onPickRef.current) return;
+      if (!downXY || !onPickRef.current || activeToolRef.current !== 'orbit') {
+        downXY = null;
+        return;
+      }
       const moved = Math.hypot(e.clientX - downXY[0], e.clientY - downXY[1]);
       downXY = null;
       if (moved > 5) return;
@@ -270,8 +462,8 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
         ((e.clientX - rect.left) / rect.width) * 2 - 1,
         -((e.clientY - rect.top) / rect.height) * 2 + 1,
       );
-      raycaster.setFromCamera(ndc, camera);
-      const hits = raycaster.intersectObjects(boxesGroup.children, true);
+      pickRaycaster.setFromCamera(ndc, camera);
+      const hits = pickRaycaster.intersectObjects(boxesGroup.children, true);
       const boxHit = hits.find((h) => h.object.userData.pickId);
       if (boxHit) {
         onPickRef.current({ kind: 'box', id: boxHit.object.userData.pickId as string, double });
@@ -279,12 +471,12 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
       }
       // Intersect the (locally estimated) ground surface: refine the plane height twice
       const ground = groundRef.current;
-      let h = ground ? ground.fallback : -1.75;
+      let h = ground ? ground.fallback : GROUND_Y;
       let hit: THREE.Vector3 | null = null;
       for (let it = 0; it < 3; it++) {
         const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -h);
         const p = new THREE.Vector3();
-        if (!raycaster.ray.intersectPlane(plane, p)) break;
+        if (!pickRaycaster.ray.intersectPlane(plane, p)) break;
         hit = p;
         if (!ground) break;
         h = ground.at(p.x, -p.z);
@@ -349,15 +541,43 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
     return () => {
       cancelAnimationFrame(animId);
       ro.disconnect();
+      dom.removeEventListener('pointermove', onPointerMove);
+      dom.removeEventListener('pointerdown', onPointerDown);
+      dom.removeEventListener('pointerup', onPointerUp);
+      dom.removeEventListener('pointerleave', onPointerLeave);
       renderer.domElement.removeEventListener('pointerdown', onDown);
       renderer.domElement.removeEventListener('pointerup', onUp);
       renderer.domElement.removeEventListener('wheel', onWheel);
       controls.removeEventListener('change', handleControlChange);
       controls.dispose();
       renderer.dispose();
-      if (el.contains(renderer.domElement)) el.removeChild(renderer.domElement);
+      if (el.contains(dom)) el.removeChild(dom);
     };
   }, [showEgoCar]);
+
+  // Toggle OrbitControls left-drag when authoring tool is active (right-drag still orbits!)
+  useEffect(() => {
+    const ctrl = controlsRef.current;
+    if (!ctrl) return;
+    if (activeTool === 'orbit') {
+      ctrl.mouseButtons = {
+        LEFT: THREE.MOUSE.ROTATE,
+        MIDDLE: THREE.MOUSE.DOLLY,
+        RIGHT: THREE.MOUSE.PAN,
+      };
+    } else {
+      ctrl.mouseButtons = {
+        LEFT: null as unknown as THREE.MOUSE,
+        MIDDLE: THREE.MOUSE.DOLLY,
+        RIGHT: THREE.MOUSE.ROTATE,
+      };
+    }
+    if (overlayGroupRef.current && activeTool === 'orbit') {
+      while (overlayGroupRef.current.children.length > 0) {
+        overlayGroupRef.current.remove(overlayGroupRef.current.children[0]);
+      }
+    }
+  }, [activeTool]);
 
   // In labeling mode the ego is drawn neutral grey so it is never mistaken for a (cyan) car label
   useEffect(() => {
@@ -375,7 +595,7 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
     if (fog) fog.density = sim.fogVisM > 0 ? Math.max(0.0075, 1.5 / sim.fogVisM) : 0.0075;
   }, [sim.fogVisM]);
 
-  // Apply external synced camera (split-screen)
+  // Apply external synced camera (for Split-Screen E0 vs E5_v2)
   useEffect(() => {
     if (!syncCamera || !cameraRef.current || !controlsRef.current) return;
     isApplyingSyncRef.current = true;
@@ -441,7 +661,7 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
     };
   }, [rangeRing, pointsBuffer]);
 
-  // Point cloud with weather simulation + inserted objects
+  // Point cloud: shared weather/physics simulation engine + inserted/placed objects
   useEffect(() => {
     const group = pointsGroupRef.current;
     if (!group) return;
@@ -459,7 +679,7 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
       colorMode,
       weather: simRef.current,
       inserted: extraBoxes,
-      sprayBoxes: [...gtBoxes, ...extraBoxes],
+      sprayBoxes: sprayBoxes ?? [...gtBoxes, ...extraBoxes],
       keepEgo: showEgoPoints,
     });
     const geom = new THREE.BufferGeometry();
@@ -473,9 +693,10 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
       opacity: 0.94,
     });
     group.add(new THREE.Points(geom, mat));
+    onPointCountChange?.(stats.kept + stats.inserted + stats.backscatter + stats.spray);
     onStatsRef.current?.(stats);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pointsBuffer, extraBoxes, gtBoxes, colorMode, pointSize, simKey, showEgoPoints]);
+  }, [pointsBuffer, extraBoxes, sprayBoxes, gtBoxes, colorMode, pointSize, simKey, showEgoPoints, onPointCountChange]);
 
   // 3D bounding boxes
   useEffect(() => {
@@ -573,27 +794,28 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
         });
         return;
       case 'gt':
-        allGT.forEach((b) => addBox(b, hexOf(classColor(b.class)), { fill: 0.06 }));
+        // selectedBoxId highlights a placed/extra object selected in the Synth & Draw side panel
+        allGT.forEach((b) => addBox(b, hexOf(classColor(b.class)), { fill: 0.06, selected: b.id === selectedBoxId }));
         return;
       case 'e0': {
         const m = matchDetections(predE0, gtBoxes);
-        m.tp.forEach(({ pred }) => addBox(pred, COLOR_E0));
-        m.fp.forEach((b) => addBox(b, COLOR_FP));
+        m.tp.forEach(({ pred }) => addBox(pred, COLOR_E0, { selected: pred.id === selectedBoxId }));
+        m.fp.forEach((b) => addBox(b, COLOR_FP, { selected: b.id === selectedBoxId }));
         return;
       }
       case 'e0_missed': {
         // E0 true positives (violet), E0 false positives (orange), GT objects E0 missed (red)
         const m = matchDetections(predE0, gtBoxes);
-        m.tp.forEach(({ pred }) => addBox(pred, COLOR_E0));
-        m.fp.forEach((b) => addBox(b, COLOR_FP));
-        m.fn.forEach((b) => addBox(b, COLOR_MISSED, { fill: 0.2 }));
+        m.tp.forEach(({ pred }) => addBox(pred, COLOR_E0, { selected: pred.id === selectedBoxId }));
+        m.fp.forEach((b) => addBox(b, COLOR_FP, { selected: b.id === selectedBoxId }));
+        m.fn.forEach((b) => addBox(b, COLOR_MISSED, { fill: 0.2, selected: b.id === selectedBoxId }));
         return;
       }
       case 'e5': {
         const m = matchDetections(e5All, allGT);
-        m.tp.forEach(({ pred }) => addBox(pred, hexOf(classColor(pred.class))));
-        m.fp.forEach((b) => addBox(b, COLOR_FP));
-        m.fn.forEach((b) => addBox(b, COLOR_MISSED, { fill: 0.2 }));
+        m.tp.forEach(({ pred }) => addBox(pred, hexOf(classColor(pred.class)), { selected: pred.id === selectedBoxId }));
+        m.fp.forEach((b) => addBox(b, COLOR_FP, { selected: b.id === selectedBoxId }));
+        m.fn.forEach((b) => addBox(b, COLOR_MISSED, { fill: 0.2, selected: b.id === selectedBoxId }));
         return;
       }
       default: {
@@ -604,17 +826,18 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
         m5.tp.forEach(({ pred, gt }) =>
           addBox(pred, missedByE0.has(gt.id) ? COLOR_MISSED : hexOf(classColor(pred.class)), {
             fill: missedByE0.has(gt.id) ? 0.2 : 0.1,
+            selected: pred.id === selectedBoxId,
           }),
         );
-        m5.fp.forEach((b) => addBox(b, COLOR_FP));
+        m5.fp.forEach((b) => addBox(b, COLOR_FP, { selected: b.id === selectedBoxId }));
       }
     }
-  }, [gtBoxes, predE0, predE5, extraBoxes, detectorView, annotations, selectedId, hiddenIds]);
+  }, [gtBoxes, predE0, predE5, extraBoxes, detectorView, annotations, selectedId, hiddenIds, selectedBoxId]);
 
-  return (
-    <div
-      ref={containerRef}
-      className={`w-full h-full ${cursor === 'crosshair' ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'}`}
-    />
-  );
+  const cursorClass =
+    activeTool !== 'orbit' || cursor === 'crosshair'
+      ? 'cursor-crosshair'
+      : 'cursor-grab active:cursor-grabbing';
+
+  return <div ref={containerRef} className={`w-full h-full ${cursorClass}`} />;
 };

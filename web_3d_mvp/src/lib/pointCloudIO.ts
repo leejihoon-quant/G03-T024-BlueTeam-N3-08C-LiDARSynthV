@@ -24,6 +24,9 @@ export interface UploadedFrame {
   source?: File;
   /** Id in the user's storage (point_cloud_files) once saved. */
   cloudId?: string;
+  /** From a sequence sidecar (sequence.json): capture time (s) and the sensor pose in a fixed world frame. */
+  timestamp?: number;
+  pose?: { x: number; y: number; z: number; yaw: number };
 }
 
 // ───────────────────────────── Frame conversion ─────────────────────────────
@@ -402,11 +405,21 @@ export function parseCuboidJson(text: string, forward: ForwardAxis): Box3D[] {
       dy: Number(r.dimensions?.width ?? r.dy),
       dz: Number(r.dimensions?.height ?? r.dz),
       yaw: Number(r.yaw ?? r.rotation?.yaw ?? 0),
-      source: 'manual',
+      source: typeof r.source === 'string' ? r.source : 'manual',
+      ...(r.track_id ? { track_id: String(r.track_id), keyframe: r.keyframe !== false } : {}),
     };
     // CVAT-style attributes, top-level or under `attributes`
     if (r.outside === true || r.attributes?.outside === true) b.outside = true;
     if (r.occluded === true || r.attributes?.occluded === true) b.occluded = true;
+    // Custom label attributes (CVAT keeps them as strings)
+    if (r.attributes && typeof r.attributes === 'object' && !Array.isArray(r.attributes)) {
+      const attrs: Record<string, string> = {};
+      for (const [k, v] of Object.entries(r.attributes as Record<string, unknown>)) {
+        if (['outside', 'occluded', 'track_id', 'keyframe'].includes(k)) continue;
+        if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') attrs[k] = String(v);
+      }
+      if (Object.keys(attrs).length) b.attributes = attrs;
+    }
     return boxFromSource(b, srcForward);
   });
 }
@@ -480,4 +493,28 @@ export function downloadBlob(blob: Blob, fileName: string) {
   a.download = fileName;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/**
+ * Sequence sidecar: `{ "lidarsynthv_sequence": 1, "frames": [{ "name": "<frame file name>", "timestamp": s,
+ * "pose": { "x", "y", "z", "yaw" } }] }`, poses in metres / radians, in the studio frame convention.
+ * Returns null when the JSON is not one.
+ */
+export function parseSequenceJson(text: string): Map<string, { timestamp?: number; pose?: UploadedFrame['pose'] }> | null {
+  let j: unknown;
+  try {
+    j = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const o = j as { lidarsynthv_sequence?: unknown; frames?: unknown };
+  if (!o || !o.lidarsynthv_sequence || !Array.isArray(o.frames)) return null;
+  const m = new Map<string, { timestamp?: number; pose?: UploadedFrame['pose'] }>();
+  for (const f of o.frames as { name?: string; timestamp?: number; pose?: UploadedFrame['pose'] }[]) {
+    if (!f?.name) continue;
+    const name = f.name.replace(/\.[^.]+$/, '');
+    const pose = f.pose && [f.pose.x, f.pose.y, f.pose.z, f.pose.yaw].every((v) => typeof v === 'number') ? f.pose : undefined;
+    m.set(name, { timestamp: typeof f.timestamp === 'number' ? f.timestamp : undefined, pose });
+  }
+  return m;
 }

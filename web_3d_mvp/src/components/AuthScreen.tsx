@@ -326,7 +326,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ mode, onModeChange, onBa
             className="absolute top-7 left-7 cursor-pointer"
             title={t('Back to home', 'Về trang chủ')}
           >
-            <img src="/brand/logo-wordmark.png" alt="LiDARSynthV" className="h-10 w-auto select-none" draggable={false} />
+            <img src="/brand/vsynthetic-wordmark-dark.svg" alt="VSynthetic" className="h-11 w-auto select-none" draggable={false} />
           </button>
           <div className="absolute left-8 bottom-10 max-w-md pointer-events-none">
             <p className="text-xs font-mono-tech uppercase tracking-[0.2em] text-[#a2a9b0] mb-4">

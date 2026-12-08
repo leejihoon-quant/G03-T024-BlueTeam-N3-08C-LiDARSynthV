@@ -1,7 +1,7 @@
 /**
  * Dataset export formats for training.
  *
- *  native    LiDARSynthV JSON: every field the Studio knows (source, score, track, bank id), axes of the
+ *  native    VSynthetic JSON: every field the Studio knows (source, score, track, bank id), axes of the
  *            source file. For re-import and audit.
  *  openpcdet OpenPCDet "custom" dataset: points/*.npy (N×4 float32 x, y, z, intensity),
  *            labels/*.txt one box per line "x y z dx dy dz heading class", ImageSets/train.txt.
@@ -22,14 +22,17 @@ export type ExportFormat = 'native' | 'openpcdet' | 'kitti';
 export const EXPORT_FORMATS: { id: ExportFormat; label: string; hint: string; hintVi: string }[] = [
   { id: 'openpcdet', label: 'OpenPCDet', hint: 'points .npy + labels .txt (x y z dx dy dz heading class)', hintVi: 'points .npy + labels .txt (x y z dx dy dz heading class)' },
   { id: 'kitti', label: 'KITTI 3D', hint: 'velodyne .bin + label_2 + calib (camera frame)', hintVi: 'velodyne .bin + label_2 + calib (hệ camera)' },
-  { id: 'native', label: 'LiDARSynthV JSON', hint: 'all Studio fields, source axes', hintVi: 'đủ mọi trường của Studio, trục của file gốc' },
+  { id: 'native', label: 'VSynthetic JSON', hint: 'all Studio fields, source axes', hintVi: 'đủ mọi trường của Studio, trục của file gốc' },
 ];
 
 /** Class names as the frameworks' configs spell them. */
 const CLASS_NAME: Record<string, string> = {
   car: 'Car',
   truck: 'Truck',
+  bus: 'Bus',
   motorbike: 'Motorcycle',
+  cargo_motorbike: 'CargoMotorcycle',
+  cargo_tricycle: 'CargoTricycle',
   bicycle: 'Bicycle',
   pedestrian: 'Pedestrian',
 };

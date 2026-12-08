@@ -1,14 +1,37 @@
 @import "tailwindcss";
 
-/* Studio accents: a calmer steel cyan for chrome, a deep teal fill for primary actions,
-   sage and amber as secondary signals. The neon #00e0ff stays on the landing page only. */
+/* Studio: dark graphite chrome, one calm steel-cyan accent, sage and amber as signals.
+   The neon #00e0ff stays on the landing page and the logo. */
 @theme {
   --color-acc: #62b6cc;
   --color-acc-fill: #1e7088;
   --color-acc-fill-hi: #24829d;
   --color-ok: #6cc495;
   --color-warn: #e3b55c;
+  --color-st-bg: #0e1214;
+  --color-st-panel: #121619;
+  --color-st-sunken: #171c20;
+  --color-st-control: #21272a;
+  --color-st-hover: #2a3135;
+  --color-st-border: #343a3f;
+  --color-st-text: #e6eaee;
+  --color-st-text2: #c1c7cd;
+  --color-st-muted: #a2a9b0;
+  --color-st-faint: #878d96;
 }
+
+/* canvas areas keep the same accents (kept as a hook in case the chrome changes again) */
+.st-dark {
+}
+
+.st-dark {
+  --color-acc: #62b6cc;
+  --color-acc-fill: #1e7088;
+  --color-acc-fill-hi: #24829d;
+  --color-ok: #6cc495;
+  --color-warn: #e3b55c;
+}
+
 
 :root {
   /* Wayve.ai Editorial Landing Tokens */
@@ -187,3 +210,48 @@ html[lang='vi'] .font-editorial {
   .studio-loader .sl-dots span { animation: none; }
   .studio-loader .sl-dots span { opacity: 1; }
 }
+
+/* Studio sliders: a thin neutral track and a small light thumb instead of the browser's coloured default */
+.studio-ui input[type='range'] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 16px;
+  background: transparent;
+  cursor: pointer;
+}
+.studio-ui input[type='range']::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--color-st-border);
+}
+.studio-ui input[type='range']::-moz-range-track {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--color-st-border);
+}
+.studio-ui input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -4.5px;
+  border-radius: 50%;
+  background: var(--color-st-text);
+  border: 2px solid var(--color-st-panel);
+  box-shadow: 0 0 0 1px var(--color-st-faint);
+}
+.studio-ui input[type='range']::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--color-st-text);
+  border: 2px solid var(--color-st-panel);
+  box-shadow: 0 0 0 1px var(--color-st-faint);
+}
+.studio-ui input[type='range']:hover::-webkit-slider-thumb {
+  box-shadow: 0 0 0 1px var(--color-acc);
+}
+.studio-ui input[type='range']:focus-visible {
+  outline: 2px solid var(--color-acc);
+  outline-offset: 2px;
+}
+

@@ -19,10 +19,14 @@ export interface Box3D {
   outside?: boolean;
   /** CVAT "occluded": the object is partly hidden by something in front of it. */
   occluded?: boolean;
+  /** Custom attributes defined per label (Dataset > Label classes), CVAT-style: name -> value (string, as in CVAT). */
+  attributes?: Record<string, string>;
   /** Inserted from the real-object bank: id of the bank object whose points this box carries. */
   bank_id?: string;
   /** Inserted object used left/right mirrored (its second real view angle). */
   mirror?: boolean;
+  /** Ground speed (m/s), measured from a track's neighbouring frames; drives tyre spray. */
+  speed?: number;
 }
 
 export interface WeatherParams {
@@ -53,3 +57,11 @@ export type ColorMode = 'cinema' | 'physics' | 'intensity' | 'height';
 export type DetectorView = 'compare' | 'e5' | 'e0' | 'e0_missed' | 'gt' | 'annotate' | 'none';
 export type CameraPreset = 'ego3d' | 'bev' | 'orbit' | 'flythrough';
 export type AppRoute = 'landing' | 'studio' | 'video' | 'login' | 'register';
+export type StudioTool = 'orbit' | 'place_motorbike' | 'place_pedestrian' | 'place_car' | 'draw_box';
+
+export interface PhysicsControls {
+  rainMmH: number;
+  wetRoadLevel: number;
+  enableSpray: boolean;
+  enableOcclusion: boolean;
+}

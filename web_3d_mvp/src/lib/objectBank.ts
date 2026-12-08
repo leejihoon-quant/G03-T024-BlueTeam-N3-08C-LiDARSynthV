@@ -19,7 +19,8 @@
  *     on spots already occupied by scene returns, and where no road surface is visible.
  */
 import type { Box3D } from '../types';
-import { STRIDE, hash01 } from './geometry';
+import { STRIDE } from './geometry';
+import { resampleToBeams } from './lidarSim';
 
 export interface BankObject {
   /** Object Bank id (UUID). */
@@ -39,6 +40,9 @@ export interface BankObject {
   /** Box-centre height in the LiDAR frame at scan time; null when unknown (system bank). */
   cz0: number | null;
   ground_z?: number | null;
+  exact_pose?: boolean;
+  /** VN composite: a real scanned motorbike plus a ray-cast cargo volume (python_pipeline/nusc_export.mjs). */
+  composite?: boolean;
   num_points: number;
 }
 
@@ -114,10 +118,11 @@ export function loadObjectBank(): Promise<ObjectBank | null> {
             dy: r.width,
             dz: r.height,
             // original_distance is 3D; the sensor rotation keeps the horizontal range.
-            orig_range: cz0 == null ? r.original_distance : Math.sqrt(Math.max(0, r.original_distance ** 2 - cz0 ** 2)),
+            orig_range: Math.round((cz0 == null ? r.original_distance : Math.sqrt(Math.max(0, r.original_distance ** 2 - cz0 ** 2))) * 100) / 100,
             view_rel: r.original_view_angle,
             cz0,
             num_points: r.point_count,
+            composite: / composite$/.test(r.name) || undefined,
           };
           objects.push(o);
           byId.set(o.id, o);
@@ -192,9 +197,13 @@ const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 export const headingToYaw = (deg: number) => wrap(Math.PI / 2 + (deg * Math.PI) / 180);
 export const yawToHeading = (yaw: number) => Math.round((wrap(yaw - Math.PI / 2) * 180) / Math.PI);
 
-/** Bank objects of a class scanned within ±RANGE_TOL of a range. */
+/**
+ * Bank objects of a class that can stand at `range`: scanned there (± RANGE_TOL), or scanned closer, down to half
+ * the range, and re-sampled out onto the beams (lidarSim.resampleToBeams). A scan is never moved in: it cannot
+ * gain the rings it never had. Farther than 2× the perspective changes too much (a near scan sees roofs).
+ */
 export function rangePool(b: ObjectBank, cls: string, range: number): BankObject[] {
-  return b.objects.filter((o) => o.class === cls && Math.abs(o.orig_range - range) <= RANGE_TOL);
+  return b.objects.filter((o) => o.class === cls && o.orig_range <= range + RANGE_TOL && o.orig_range >= range / 2 - RANGE_TOL);
 }
 
 export interface Candidate {
@@ -202,27 +211,39 @@ export interface Candidate {
   mirror: boolean;
   /** |achieved heading − wanted heading| in degrees. */
   headingErr: number;
+  /** Range the object is placed at (its scan range when that is within RANGE_TOL of the request). */
+  range: number;
 }
 
-/** Candidates for a class at a range, sorted by how close they come to heading `yaw` at azimuth `az`. */
+/**
+ * Candidates for a class at a range, best first: heading error plus 1.5° per metre moved from the scan range,
+ * so a scan made at the requested range wins unless it shows the sensor a clearly wrong side.
+ */
 export function candidates(b: ObjectBank, cls: string, range: number, yaw: number, az: number): Candidate[] {
   const want = wrap(yaw - az);
   const out: Candidate[] = [];
   for (const o of rangePool(b, cls, range)) {
+    const at = Math.abs(o.orig_range - range) <= RANGE_TOL ? o.orig_range : range;
     for (const mirror of [false, true]) {
       const vr = mirror ? -o.view_rel : o.view_rel;
-      out.push({ o, mirror, headingErr: (Math.abs(wrap(vr - want)) * 180) / Math.PI });
+      out.push({ o, mirror, headingErr: (Math.abs(wrap(vr - want)) * 180) / Math.PI, range: at });
     }
   }
-  return out.sort((a, c) => a.headingErr - c.headingErr || Math.abs(a.o.orig_range - range) - Math.abs(c.o.orig_range - range));
+  const score = (c: Candidate) => c.headingErr + 1.5 * Math.abs(c.range - c.o.orig_range);
+  return out.sort((a, c) => score(a) - score(c));
 }
 
-/** Rotate a bank object about the sensor to azimuth `az`: same range, same height, same view angle. */
+/**
+ * Place a bank object at azimuth `az` and its candidate range, with the view angle it was scanned at. Height:
+ * the object stands on the ground here as it stood on the ground in its scan.
+ */
 export function placeCandidate(c: Candidate, id: string, az: number, groundAt: (x: number, y: number) => number): Box3D {
   const { o } = c;
-  const x = o.orig_range * Math.cos(az);
-  const y = o.orig_range * Math.sin(az);
-  const cz = o.cz0 ?? groundAt(x, y) + o.dz / 2;
+  const x = c.range * Math.cos(az);
+  const y = c.range * Math.sin(az);
+  const exact = Math.abs(c.range - o.orig_range) < 1e-6;
+  const above = o.cz0 != null && o.ground_z != null ? o.cz0 - o.ground_z : o.dz / 2;
+  const cz = exact && o.cz0 != null ? o.cz0 : groundAt(x, y) + above;
   return {
     id,
     class: o.class,
@@ -276,40 +297,118 @@ export function checkPlacement(buf: Float32Array, box: Box3D, groundAt: (x: numb
     const ly = dx * s + dy * c;
     if (Math.abs(lx) <= box.dx / 2 + 0.2 && Math.abs(ly) <= box.dy / 2 + 0.2 && h < box.dz + 0.3) occupied++;
   }
-  const reason = Math.abs(groundDelta) > GROUND_TOL ? 'ground' : occupied > 6 ? 'occupied' : roadPts < 3 ? 'no_road' : undefined;
+  const exact = !!o && Math.abs(Math.hypot(box.cx, box.cy) - o.orig_range) <= RANGE_TOL;
+  const reason = exact && Math.abs(groundDelta) > GROUND_TOL ? 'ground' : occupied > 6 ? 'occupied' : roadPts < 3 ? 'no_road' : undefined;
   return { ok: !reason, reason, groundDelta, occupied, roadPts };
 }
 
-/**
- * World-frame points (x, y, z, intensity, label 2) of an inserted box, before occlusion and rain.
- * Empty until ensureBankPoints() has downloaded the object's points.
- */
+/** World-frame points (x, y, z, intensity, label 2) of an inserted box at its current pose, before occlusion and rain:
+ * the bank object's real returns, re-sampled onto the sensor's beams at the box's range (see lidarSim.ts). */
 export function bankPointsWorld(box: Box3D): Float32Array {
   const b = bank;
   const o = box.bank_id ? b?.byId.get(box.bank_id) : undefined;
   const pts = o && points.get(o.id);
   if (!b || !o || !pts) return new Float32Array(0);
   const count = pts.length / 4;
-  const seed = [...o.id].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7) % 1_000_003;
   const c = Math.cos(box.yaw);
   const s = Math.sin(box.yaw);
   const m = box.mirror ? -1 : 1;
-  // If the box was dragged farther than it was scanned, thin by the (r0 / r)² fall-off of beam density.
-  const r = Math.hypot(box.cx, box.cy);
-  const keep = r > o.orig_range + RANGE_TOL ? Math.min(1, (o.orig_range / r) ** 2) : 1;
   const out = new Float32Array(count * STRIDE);
-  let n = 0;
   for (let k = 0; k < count; k++) {
-    if (keep < 1 && hash01(k * 31 + seed) > keep) continue;
     const i = k * 4;
     const lx = pts[i];
     const ly = pts[i + 1] * m;
-    out[n * STRIDE] = box.cx + lx * c - ly * s;
-    out[n * STRIDE + 1] = box.cy + lx * s + ly * c;
-    out[n * STRIDE + 2] = box.cz + pts[i + 2];
-    out[n * STRIDE + 3] = pts[i + 3];
-    out[n * STRIDE + 4] = 2;
-    n++;
+    out[k * STRIDE] = box.cx + lx * c - ly * s;
+    out[k * STRIDE + 1] = box.cy + lx * s + ly * c;
+    out[k * STRIDE + 2] = box.cz + pts[i + 2];
+    out[k * STRIDE + 3] = pts[i + 3];
+    out[k * STRIDE + 4] = 2;
   }
-  return out.subarray(0, n * STRIDE);
+  const r = Math.hypot(box.cx, box.cy);
+  return resampleToBeams(out, r > 0.5 ? o.orig_range / r : 1);
+}
+
+/** How far (degrees) a bank object's real view angle is from the one a box at this pose shows the sensor. */
+export function viewError(o: BankObject, mirror: boolean, box: Box3D): number {
+  const want = wrap(box.yaw - Math.atan2(box.cy, box.cx));
+  return (Math.abs(wrap((mirror ? -o.view_rel : o.view_rel) - want)) * 180) / Math.PI;
+}
+
+/** Above this view-angle error a moved box swaps to a better-matching scan. */
+export const RETEMPLATE_DEG = 20;
+
+/**
+ * After a box carrying bank points is moved or turned: keep its scan while it still shows the sensor the
+ * right side (view error ≤ RETEMPLATE_DEG) and was scanned no farther than the new range (+ tolerance),
+ * since a scan can lose rings when moved out but never gain them. Otherwise swap to the scan of the same
+ * class that best matches the new view angle, preferring scans made close to the new range.
+ */
+export function retemplate(b: ObjectBank, box: Box3D): Box3D {
+  const cur = box.bank_id ? b.byId.get(box.bank_id) : undefined;
+  if (!cur) return box;
+  const r = Math.hypot(box.cx, box.cy);
+  if (viewError(cur, !!box.mirror, box) <= RETEMPLATE_DEG && cur.orig_range <= r + RANGE_TOL) return box;
+  let pool = b.objects.filter((o) => o.class === cur.class && o.orig_range <= r + RANGE_TOL);
+  if (!pool.length) pool = b.objects.filter((o) => o.class === cur.class);
+  let best: { o: BankObject; mirror: boolean; score: number } | null = null;
+  for (const o of pool)
+    for (const mirror of [false, true]) {
+      const score = viewError(o, mirror, box) + 1.5 * Math.abs(r - o.orig_range);
+      if (!best || score < best.score) best = { o, mirror, score };
+    }
+  if (!best || best.o.id === cur.id && !!box.mirror === best.mirror) return box;
+  return { ...box, bank_id: best.o.id, mirror: best.mirror || undefined, dx: best.o.dx, dy: best.o.dy, dz: best.o.dz };
+}
+
+/**
+ * One scan per inserted track, good for most of the frames it spans: a scan can be thinned out to a farther frame
+ * but never filled in for a nearer one, so the track takes a scan made near the closer end of its ranges (the 25th
+ * percentile, not below 3.5 m: closer frames sit in the ego's blind zone anyway), matching the view angle there and
+ * preferring complete scans. All frames of the track then carry that scan, re-sampled to their own range.
+ */
+export function fitTrackTemplates(b: ObjectBank, store: Record<string, Box3D[]>): Record<string, Box3D[]> {
+  const byTrack = new Map<string, Box3D[]>();
+  Object.values(store).forEach((list) =>
+    list.forEach((x) => {
+      if (x.track_id && x.bank_id) (byTrack.get(x.track_id) ?? byTrack.set(x.track_id, []).get(x.track_id)!).push(x);
+    }),
+  );
+  const swap = new Map<string, Box3D>();
+  byTrack.forEach((boxes, tid) => {
+    const sorted = [...boxes].sort((p, q) => Math.hypot(p.cx, p.cy) - Math.hypot(q.cx, q.cy));
+    const ref = sorted[Math.floor((sorted.length - 1) * 0.25)];
+    const r = Math.max(3.5, Math.hypot(ref.cx, ref.cy));
+    const cur = b.byId.get(ref.bank_id!);
+    if (cur && cur.orig_range <= r + RANGE_TOL && cur.orig_range >= r - 3 && viewError(cur, !!ref.mirror, ref) <= RETEMPLATE_DEG) return;
+    const pick = bestScan(b, ref, r);
+    if (pick.bank_id !== ref.bank_id || !!pick.mirror !== !!ref.mirror) swap.set(tid, pick);
+  });
+  if (!swap.size) return store;
+  const out: Record<string, Box3D[]> = {};
+  Object.entries(store).forEach(([fid, list]) => {
+    out[fid] = list.map((x) => {
+      const t = x.track_id ? swap.get(x.track_id) : undefined;
+      return t ? { ...x, bank_id: t.bank_id, mirror: t.mirror, dx: t.dx, dy: t.dy, dz: t.dz } : x;
+    });
+  });
+  return out;
+}
+
+/** Best scan of the box's class to show at range `r` with the box's view angle; complete scans preferred. */
+function bestScan(b: ObjectBank, box: Box3D, r: number): Box3D {
+  const cur = box.bank_id ? b.byId.get(box.bank_id) : undefined;
+  if (!cur) return box;
+  let pool = b.objects.filter((o) => o.class === cur.class && o.orig_range <= r + RANGE_TOL && o.orig_range >= r / 2 - RANGE_TOL);
+  if (!pool.length) pool = b.objects.filter((o) => o.class === cur.class);
+  // completeness: points relative to what scans of this class get at that range (~ count · range²)
+  const dens = pool.map((o) => o.num_points * o.orig_range * o.orig_range).sort((p, q) => p - q);
+  const med = dens[Math.floor(dens.length / 2)] || 1;
+  let best: { o: BankObject; mirror: boolean; score: number } | null = null;
+  for (const o of pool)
+    for (const mirror of [false, true]) {
+      const full = Math.log2(Math.max(0.05, (o.num_points * o.orig_range * o.orig_range) / med));
+      const score = viewError(o, mirror, box) + 1.5 * Math.abs(r - o.orig_range) - 8 * Math.min(1.5, full);
+      if (!best || score < best.score) best = { o, mirror, score };
+    }
+  return best ? { ...box, bank_id: best.o.id, mirror: best.mirror || undefined, dx: best.o.dx, dy: best.o.dy, dz: best.o.dz } : box;
 }

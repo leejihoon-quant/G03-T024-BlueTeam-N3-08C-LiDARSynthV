@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft,
   Play,
   Pause,
   SkipBack,
@@ -13,6 +12,7 @@ import {
   UserCircle2,
   UploadCloud,
   Loader2,
+  ChevronDown,
 } from 'lucide-react';
 import { AnnotationWorkspace } from '../components/AnnotationWorkspace';
 import { StudioLoader } from '../components/StudioLoader';
@@ -24,17 +24,18 @@ import {
   downloadBlob,
   parseCuboidJson,
   readPointCloudFile,
+  parseSequenceJson,
   toSourceBin,
 } from '../lib/pointCloudIO';
 import { LangToggle, useI18n } from '../i18n';
 import { useAuth } from '../auth';
-import { bevOverlap } from '../lib/geometry';
+import { bevOverlap, classColor } from '../lib/geometry';
 import { DEFAULT_AUTO_LABEL, autoLabelScene } from '../lib/autoLabel';
-import { applyFrameEdit, nextTrackId } from '../lib/tracks';
+import { applyFrameEdit, nextTrackId, setTrackRange, trackSpan, trackSpeeds, type Poses } from '../lib/tracks';
 import { importNuScenes, isNuScenesTables } from '../lib/nuscenesImport';
-import { ensureBankPoints, getObjectBank, loadObjectBank } from '../lib/objectBank';
+import { ensureBankPoints, fitTrackTemplates, getObjectBank, loadObjectBank } from '../lib/objectBank';
 import { classNamesForConfig, datasetFiles, type ExportFormat, type FrameExport } from '../lib/exportFormats';
-import { loadLabelClasses, saveLabelClasses } from '../lib/labelClasses';
+import { attributeValues, cvatRawLabels, loadLabelSpecs, saveLabelSpecs, type LabelSpec } from '../lib/labelClasses';
 import { deleteCloud, listSavedClouds, loadLabels, loadSavedFrame, saveLabels, uploadFrame } from '../lib/cloudStore';
 import {
   buildCloud,
@@ -44,6 +45,14 @@ import {
   halfPowerRange,
   type WeatherSim,
 } from '../lib/weather';
+import {
+  buildDatasetZip,
+  safeName,
+  CVAT_DATASET_FORMATS,
+  type CvatDatasetFormat,
+  type CvatFrame,
+  type CvatPointFormat,
+} from '../utils/cvatExport';
 import type { Box3D, CameraPreset, ColorMode, SceneManifest } from '../types';
 
 /** Uploaded frames have no GT / detector outputs; wrap them in a minimal manifest. */
@@ -89,6 +98,9 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
   const [loggingOut, setLoggingOut] = useState<boolean>(false);
   const emptyFileRef = useRef<HTMLInputElement>(null);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
+  const [weatherOpen, setWeatherOpen] = useState(false);
+  const [weatherMore, setWeatherMore] = useState(false);
+  const [viewOpen, setViewOpen] = useState(false);
 
 
   const [colorMode, setColorMode] = useState<ColorMode>('cinema');
@@ -102,6 +114,10 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
   // User-uploaded dataset
   const [uploaded, setUploaded] = useState<UploadedFrame[]>([]);
   const [activeUpload, setActiveUpload] = useState<string | null>(null);
+  const [cvatDialog, setCvatDialog] = useState<boolean>(false);
+  const [cvatFormat, setCvatFormat] = useState<CvatDatasetFormat>('kitti_raw');
+  const [cvatPointFormat, setCvatPointFormat] = useState<CvatPointFormat>('pcd');
+  const [cvatName, setCvatName] = useState<string>('');
   const [datasetBusy, setDatasetBusy] = useState<string>('');
   // Progress of loading the saved dataset on open (null when not loading).
   const [loadProgress, setLoadProgress] = useState<{ done: number; total: number } | null>(null);
@@ -128,11 +144,28 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
       return Number.isFinite(v) ? Math.min(0.5, Math.max(0, v)) : DEFAULT_AUTO_LABEL.scoreThreshold;
     },
   );
-  const [labelClasses, setLabelClasses] = useState<string[]>(loadLabelClasses);
-  const updateLabelClasses = useCallback((classes: string[]) => {
-    setLabelClasses(classes);
-    saveLabelClasses(classes);
+  const [labelSpecs, setLabelSpecs] = useState<LabelSpec[]>(loadLabelSpecs);
+  const labelClasses = useMemo(() => labelSpecs.map((s) => s.name), [labelSpecs]);
+  const specOf = useCallback((cls: string) => labelSpecs.find((s) => s.name === cls), [labelSpecs]);
+  const updateLabelSpecs = useCallback((specs: LabelSpec[]) => {
+    setLabelSpecs(specs);
+    saveLabelSpecs(specs);
   }, []);
+  /** An immutable attribute holds one value for a whole track: set it on every frame. */
+  const setTrackAttribute = useCallback(
+    (trackId: string, name: string, value: string) =>
+      setAnnoStore((s) =>
+        Object.fromEntries(
+          Object.entries(s).map(([fid, list]) => [
+            fid,
+            list.some((b) => b.track_id === trackId)
+              ? list.map((b) => (b.track_id === trackId ? { ...b, attributes: { ...(b.attributes ?? {}), [name]: value } } : b))
+              : list,
+          ]),
+        ),
+      ),
+    [],
+  );
   const updateAutoThreshold = useCallback((v: number) => {
     setAutoThreshold(v);
     localStorage.setItem('lidarsynthv.autoLabelThr', String(v));
@@ -161,11 +194,30 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
   const sceneKey = activeFrame?.id ?? '';
   const sceneAnnotations = annoStore[sceneKey] ?? [];
   const frameOrder = useMemo(() => uploaded.map((f) => f.id), [uploaded]);
+  // Ego poses / timestamps from a sequence sidecar: tracks interpolate in the world frame and get real speeds
+  const poses = useMemo<Poses>(() => Object.fromEntries(uploaded.map((f) => [f.id, f.pose])), [uploaded]);
+  const frameTimes = useMemo(() => uploaded.map((f) => f.timestamp), [uploaded]);
+  const frameIndex = frameOrder.indexOf(sceneKey);
+  // Inserted tracks carry one real scan, made at about their closest approach (objectBank.fitTrackTemplates)
+  const withTrackScans = (st: Record<string, Box3D[]>) => {
+    const b = getObjectBank();
+    return b ? fitTrackTemplates(b, st) : st;
+  };
   // Track cuboids are propagated / interpolated over the other frames of the dataset
   const setSceneAnnotations = useCallback(
-    (boxes: Box3D[]) => setAnnoStore((s) => applyFrameEdit(s, frameOrder, sceneKey, boxes)),
-    [frameOrder, sceneKey],
+    (boxes: Box3D[]) => setAnnoStore((s) => withTrackScans(applyFrameEdit(s, frameOrder, sceneKey, boxes, poses))),
+    [frameOrder, sceneKey, poses],
   );
+  const trackSpeedsHere = useMemo(
+    () => (frameIndex >= 0 ? trackSpeeds(annoStore, frameOrder, frameIndex, poses, frameTimes) : {}),
+    [annoStore, frameOrder, frameIndex, poses, frameTimes],
+  );
+  const getTrackSpan = useCallback((tid: string) => trackSpan(annoStore, frameOrder, tid), [annoStore, frameOrder]);
+  const applyTrackRange = useCallback(
+    (tid: string, start: number, end: number) => setAnnoStore((s) => withTrackScans(setTrackRange(s, frameOrder, tid, start, end, poses))),
+    [frameOrder, poses],
+  );
+  const gotoFrame = useCallback((i: number) => frameOrder[i] && setActiveUpload(frameOrder[i]), [frameOrder]);
   const newTrackId = useCallback(() => nextTrackId(annoStore), [annoStore]);
 
   // ── Dataset upload / auto-label / export ──
@@ -196,6 +248,21 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
         }
       }
       // Pair label files by name: <frame>.json or <frame>_cuboids.json
+      // A sequence sidecar (sequence.json) gives each frame its timestamp and ego pose
+      const remaining: File[] = [];
+      for (const lf of labels) {
+        const seq = parseSequenceJson(await lf.text());
+        if (!seq) {
+          remaining.push(lf);
+          continue;
+        }
+        added.forEach((f, k) => {
+          const m = seq.get(f.name);
+          if (m) added[k] = { ...f, ...m };
+        });
+        setUploaded((u) => u.map((f) => (seq.get(f.name) ? { ...f, ...seq.get(f.name) } : f)));
+      }
+      labels.splice(0, labels.length, ...remaining);
       const pool = [...uploaded, ...added];
       const store: Record<string, Box3D[]> = {};
       let paired = 0;
@@ -389,7 +456,9 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
       setDatasetBusy(t(`Simulating rain ${i + 1}/${uploaded.length}: ${f.name}`, `Đang mô phỏng mưa ${i + 1}/${uploaded.length}: ${f.name}`));
       await tick();
       const allBoxes = annoStore[f.id] ?? [];
-      const sim = buildCloud({ buf: f.buffer, colorMode: 'cinema', weather, inserted: allBoxes.filter((b) => b.bank_id), sprayBoxes: allBoxes, emitRaw: true });
+      const sp = trackSpeeds(annoStore, frameOrder, i, poses, frameTimes);
+      const sprayBoxes = allBoxes.map((b) => (b.track_id && sp[b.track_id] !== undefined ? { ...b, speed: sp[b.track_id] } : b));
+      const sim = buildCloud({ buf: f.buffer, colorMode: 'cinema', weather, inserted: allBoxes.filter((b) => b.bank_id), sprayBoxes, emitRaw: true });
       // An inserted object that kept no return after occlusion and weather is not in the frame: no label.
       // The others are graded by the share of their returns that survived (KITTI "occluded" 0/1/2).
       const per = sim.stats.perInserted;
@@ -414,6 +483,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
           keyframe: s.track_id ? !!s.keyframe : null,
           outside: !!s.outside,
           occluded: !!s.occluded,
+          attributes: attributeValues(specOf(b.class), b.attributes),
           bank_id: s.bank_id ?? null,
           mirror: s.mirror ?? null,
           points_bank: per[b.id]?.raw ?? null,
@@ -452,7 +522,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
       path: 'manifest.json',
       data: JSON.stringify(
         {
-          generator: 'LiDARSynthV Studio',
+          generator: 'VSynthetic Studio',
           created: new Date().toISOString(),
           weather,
           object_bank: getObjectBank()
@@ -487,7 +557,82 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
         `Đã xuất ${uploaded.length} frame mưa (${weather.rainMmH} mm/h) + label`,
       ),
     );
-  }, [annoStore, exportFormat, t, uploaded, weather]);
+  }, [annoStore, exportFormat, frameOrder, frameTimes, poses, specOf, t, uploaded, weather]);
+
+  /** Labels used by the boxes of ALL uploaded frames -> JSON for CVAT's "Raw" label constructor. */
+  const exportCvatLabels = useCallback(() => {
+    const names = new Set<string>();
+    for (const f of uploaded) for (const b of annoStore[f.id] ?? []) names.add(safeName(b.class || 'object'));
+    if (!names.size) {
+      setDatasetMsg(
+        t('No labelled boxes in any frame yet — import or auto-label first.', 'Chưa có box nào ở các frame — hãy import hoặc auto-label trước.'),
+      );
+      return;
+    }
+    // Same names as the boxes carry, with the attributes defined for that label in Dataset > Label classes
+    const labels = cvatRawLabels(
+      [...names].sort().map((name) => specOf(name) ?? labelSpecs.find((s) => safeName(s.name) === name) ?? { name, attributes: [] }).map((s) => ({ ...s, name: safeName(s.name) })),
+      classColor,
+    );
+    downloadBlob(new Blob([JSON.stringify(labels, null, 2)], { type: 'application/json' }), 'cvat_labels.json');
+    setDatasetMsg(t(`Exported ${labels.length} labels: ${[...names].join(', ')}`, `Đã xuất ${labels.length} nhãn: ${[...names].join(', ')}`));
+  }, [annoStore, labelSpecs, specOf, t, uploaded]);
+
+  /** All uploaded frames -> one multi-frame CVAT zip (rain simulated, cuboids as labelled). */
+  const exportCvat = useCallback(async () => {
+    const t0 = performance.now();
+    const cvatFrames: CvatFrame[] = [];
+    const perFrame: Record<string, unknown>[] = [];
+    for (let i = 0; i < uploaded.length; i++) {
+      const f = uploaded[i];
+      setDatasetBusy(t(`CVAT: simulating ${i + 1}/${uploaded.length}: ${f.name}`, `CVAT: đang mô phỏng ${i + 1}/${uploaded.length}: ${f.name}`));
+      await tick();
+      const boxes = annoStore[f.id] ?? [];
+      const sim = buildCloud({ buf: f.buffer, colorMode: 'cinema', weather, inserted: [], sprayBoxes: boxes, emitRaw: true });
+      // Points and cuboids both stay in the studio's internal axes (x forward, y left, z up).
+      cvatFrames.push({ name: f.name, points: sim.raw!, boxes: boxes.map((b) => ({ ...b, attributes: attributeValues(specOf(b.class), b.attributes) })) });
+      let overlapPairs = 0;
+      for (let a = 0; a < boxes.length; a++) {
+        for (let b = a + 1; b < boxes.length; b++) if (bevOverlap(boxes[a], boxes[b], 0)) overlapPairs++;
+      }
+      perFrame.push({
+        index: i,
+        frame: f.name,
+        points_out: sim.raw!.length / 5,
+        cuboids: boxes.length,
+        overlapping_box_pairs: overlapPairs,
+        valid: overlapPairs === 0,
+      });
+    }
+    const elapsedS = Math.max((performance.now() - t0) / 1000, 0.001);
+    const validFrames = perFrame.filter((p) => p.valid).length;
+    const report = {
+      generator: 'VSynthetic Studio (CVAT export)',
+      format: cvatFormat,
+      rain_mm_h: weather.rainMmH,
+      frames: uploaded.length,
+      valid_frames: validFrames,
+      valid_rate: Number((validFrames / Math.max(uploaded.length, 1)).toFixed(3)),
+      elapsed_s: Number(elapsedS.toFixed(2)),
+      scenes_per_hour: Number(((uploaded.length / elapsedS) * 3600).toFixed(1)),
+      note: 'valid = no two cuboids overlap in bird-eye view',
+      per_frame: perFrame,
+    };
+    setDatasetBusy(t('Packing .zip…', 'Đang đóng gói .zip…'));
+    await tick();
+    const zip = buildDatasetZip(cvatFormat, cvatFrames, { pointFormat: cvatPointFormat, report, labelSpecs });
+    downloadBlob(
+      new Blob([zip.buffer as ArrayBuffer], { type: 'application/zip' }),
+      `${safeName(cvatName.trim() || `lidarsynthv_cvat_${cvatFormat}_${uploaded.length}frames`)}.zip`,
+    );
+    setDatasetBusy('');
+    setDatasetMsg(
+      t(
+        `CVAT export: ${uploaded.length} frames · valid ${validFrames}/${uploaded.length} · ${report.scenes_per_hour} scenes/h`,
+        `Xuất CVAT: ${uploaded.length} frame · hợp lệ ${validFrames}/${uploaded.length} · ${report.scenes_per_hour} scene/giờ`,
+      ),
+    );
+  }, [annoStore, cvatFormat, cvatName, cvatPointFormat, labelSpecs, specOf, t, uploaded, weather]);
 
   /** Deletes saved frames (file + labels) from storage now; failures are retried on the next Save. */
   const deleteFromStorage = useCallback(
@@ -613,6 +758,10 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
         let next = 0;
         const publish = () => {
           const ready = slots.filter((f): f is UploadedFrame => !!f && !removedFrames.current.has(f.id));
+          // Saved frames come back in upload order only to the second: put a sequence back in time (or name) order
+          ready.sort((p, q) =>
+            p.timestamp != null && q.timestamp != null ? p.timestamp - q.timestamp : p.name.localeCompare(q.name, undefined, { numeric: true }),
+          );
           setUploaded((u) => [...ready, ...u.filter((f) => !savedIds.has(f.id))]);
           setActiveUpload((cur) => cur ?? ready[0]?.id ?? null);
         };
@@ -807,9 +956,9 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
     onChange: (v: number) => void,
   ) => (
     <div className="space-y-0.5">
-      <div className="flex justify-between text-[11px] font-mono-tech text-[#a2a9b0]">
+      <div className="flex justify-between text-xs text-st-muted">
         <span>{label}</span>
-        <span className="text-white">{display}</span>
+        <span className="text-st-text">{display}</span>
       </div>
       <input
         type="range"
@@ -826,8 +975,8 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
   const toggle = (label: string, value: boolean, onChange: (v: boolean) => void) => (
     <button
       onClick={() => onChange(!value)}
-      className={`py-1 px-2 rounded-sm text-[11px] font-mono-tech border cursor-pointer ${
-        value ? 'bg-acc/15 border-acc text-acc' : 'bg-[#121619] border-[#343a3f] text-[#a2a9b0] hover:text-white'
+      className={`h-9 px-2 rounded-md text-xs border cursor-pointer ${
+        value ? 'bg-acc/15 border-acc text-acc' : 'bg-st-panel border-st-border text-st-muted hover:text-st-text'
       }`}
     >
       {value ? '● ' : '○ '}
@@ -836,7 +985,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
   );
 
   return (
-    <div className="studio-ui h-screen w-screen flex flex-col bg-[#121619] text-slate-100 overflow-hidden select-none">
+    <div className="studio-ui h-screen w-screen flex flex-col bg-st-panel text-st-text overflow-hidden select-none">
       {/* Full-screen loader: deleting frames, saving new files, or loading every saved frame */}
       {deleteProgress ? (
         <StudioLoader progress={deleteProgress} mode="delete" />
@@ -845,33 +994,97 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
       ) : (
         loadProgress && <StudioLoader progress={loadProgress} />
       )}
+      {cvatDialog && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60" onClick={() => setCvatDialog(false)}>
+          <div
+            className="w-[440px] max-w-[92vw] rounded-md bg-st-panel border border-st-border p-5 text-sm text-st-text shadow-xl select-text"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between mb-4">
+              <span className="font-semibold text-st-text">
+                {t(`Export ${uploaded.length} frame(s) as a CVAT dataset`, `Xuất ${uploaded.length} frame thành dataset CVAT`)}
+              </span>
+              <button onClick={() => setCvatDialog(false)} className="text-st-muted hover:text-st-text cursor-pointer">
+                ✕
+              </button>
+            </div>
+            <label className="block text-xs mb-1">
+              <span className="text-red-400">*</span> Export format
+            </label>
+            <select
+              value={cvatFormat}
+              onChange={(e) => setCvatFormat(e.target.value as CvatDatasetFormat)}
+              className="w-full mb-1 px-2 py-1.5 rounded-sm bg-st-panel border border-st-border text-xs text-st-text"
+            >
+              {CVAT_DATASET_FORMATS.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.label}
+                </option>
+              ))}
+            </select>
+            <p className="text-[10px] text-st-muted mb-3">{CVAT_DATASET_FORMATS.find((f) => f.id === cvatFormat)?.note}</p>
+            <label className="block text-xs mb-1">{t('Point cloud file', 'File point cloud')}</label>
+            <select
+              value={cvatFormat === 'kitti_raw' ? cvatPointFormat : 'pcd'}
+              disabled={cvatFormat !== 'kitti_raw'}
+              onChange={(e) => setCvatPointFormat(e.target.value as CvatPointFormat)}
+              className="w-full mb-3 px-2 py-1.5 rounded-sm bg-st-panel border border-st-border text-xs text-st-text disabled:opacity-50"
+            >
+              <option value="pcd">.pcd</option>
+              <option value="bin">.bin</option>
+            </select>
+            <label className="block text-xs mb-1">Custom name</label>
+            <div className="flex items-center gap-2 mb-5">
+              <input
+                value={cvatName}
+                onChange={(e) => setCvatName(e.target.value)}
+                placeholder="Custom name for a dataset"
+                className="flex-1 px-2 py-1.5 rounded-sm bg-st-panel border border-st-border text-xs text-st-text"
+              />
+              <span className="text-xs text-st-muted">.zip</span>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => setCvatDialog(false)}
+                className="px-3 py-1.5 rounded-sm bg-st-control border border-st-border text-xs cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => {
+                  setCvatDialog(false);
+                  void exportCvat();
+                }}
+                className="px-4 py-1.5 rounded-sm bg-acc-fill hover:bg-acc-fill-hi text-white font-semibold text-xs cursor-pointer"
+              >
+                OK
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {/* TOP CHROME BAR */}
-      <header className="h-11 shrink-0 bg-[#121619] border-b border-[#343a3f] px-3 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <header className="h-12 shrink-0 bg-st-panel border-b border-st-border px-3 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-1 min-w-0">
           <button
             onClick={onBackLanding}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-sm text-xs text-[#a2a9b0] hover:text-white hover:bg-[#21272a] border border-transparent hover:border-[#343a3f] transition-colors cursor-pointer"
+            title={t('Back to the home page', 'Về trang chủ')}
+            aria-label={t('VSynthetic, back to the home page', 'VSynthetic, về trang chủ')}
+            className="h-10 px-1.5 -ml-1.5 rounded-md flex items-center hover:bg-st-control cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-acc"
           >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            {t('Home', 'Trang chủ')}
+            <img src="/brand/vsynthetic-wordmark-dark.svg" alt="" className="h-8 w-auto shrink-0 select-none" draggable={false} />
           </button>
-          <span className="h-4 w-px bg-[#343a3f]" />
-          <div className="flex items-center gap-1.5 font-display font-semibold text-sm tracking-[-0.03em] truncate">
-            <img src="/brand/logo-wordmark.png" alt="LiDARSynthV" className="h-6 w-auto shrink-0 select-none" draggable={false} />
-            <span className="text-[11px] font-mono-tech font-normal text-[#a2a9b0] px-1.5 py-0.5 rounded-sm bg-[#21272a] border border-[#343a3f]">
-              STUDIO
-            </span>
-          </div>
+          <span className="ml-0.5 translate-y-[4px] text-[11px] leading-4 text-st-muted px-1.5 py-px rounded-sm bg-st-control border border-st-border">STUDIO</span>
         </div>
 
         <div className="flex items-center gap-2">
           <LangToggle variant="studio" />
-          <span className="h-4 w-px bg-[#343a3f]" />
+          <span className="h-4 w-px bg-st-border" />
           <div
-            className="hidden sm:flex items-center gap-1.5 text-xs text-[#a2a9b0] max-w-[160px]"
+            className="hidden sm:flex items-center gap-1.5 text-[13px] text-st-muted max-w-[180px]"
             title={user ? `${user.full_name} <${user.email}>` : undefined}
           >
-            <UserCircle2 className="w-4 h-4 shrink-0 text-acc" />
+            <UserCircle2 className="w-4 h-4 shrink-0 text-st-text" />
             <span className="truncate">{user?.full_name}</span>
           </div>
           <button
@@ -882,7 +1095,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
             }}
             disabled={loggingOut}
             title={t('Sign out', 'Đăng xuất')}
-            className="px-2.5 py-1 rounded-sm text-xs text-[#a2a9b0] hover:text-white hover:bg-[#21272a] border border-[#343a3f] flex items-center gap-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+            className="h-8 px-3 rounded-md text-[13px] text-st-muted hover:text-st-text hover:bg-st-control border border-st-border flex items-center gap-2 cursor-pointer disabled:opacity-60 disabled:cursor-wait"
           >
             <LogOut className="w-3.5 h-3.5" />
             <span className="hidden md:inline">{t('Sign out', 'Đăng xuất')}</span>
@@ -893,28 +1106,28 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
       <div className="flex-1 flex min-h-0 overflow-hidden">
         {/* LEFT INSPECTOR SIDEBAR */}
           <aside
-            className={`shrink-0 bg-[#121619] border-r border-[#343a3f] flex flex-col transition-all duration-200 ${
-              sidebarOpen ? 'w-72' : 'w-9'
+            className={`shrink-0 bg-st-panel border-r border-st-border flex flex-col transition-all duration-200 ${
+              sidebarOpen ? 'w-80' : 'w-10'
             }`}
           >
-            <div className="h-9 px-2.5 border-b border-[#343a3f] flex items-center justify-between">
+            <div className="h-11 px-3 border-b border-st-border flex items-center justify-between">
               {sidebarOpen && (
-                <span className="text-[11px] font-mono-tech text-[#a2a9b0] flex items-center gap-1.5">
-                  <Sliders className="w-3 h-3 text-acc" />
-                  {t('Scene & physics', 'Điều khiển Scene & Vật lý')}
+                <span className="text-[13px] font-semibold text-st-text flex items-center gap-2">
+                  <Sliders className="w-4 h-4 text-acc" />
+                  {t('Dataset', 'Dữ liệu')}
                 </span>
               )}
               <button
                 onClick={() => setSidebarOpen((v) => !v)}
-                className="p-1 text-[#a2a9b0] hover:text-white cursor-pointer"
+                className="p-1 text-st-muted hover:text-st-text cursor-pointer"
                 title={sidebarOpen ? t('Collapse sidebar', 'Thu gọn thanh bên') : t('Expand sidebar', 'Mở rộng thanh bên')}
               >
-                {sidebarOpen ? <ChevronLeft className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                {sidebarOpen ? <ChevronLeft className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
               </button>
             </div>
 
             {sidebarOpen && (
-              <div className="flex-1 overflow-y-auto p-3 space-y-4">
+              <div className="flex-1 overflow-y-auto p-3 space-y-1">
                   <DatasetPanel
                     frames={uploaded}
                     activeId={activeUpload}
@@ -929,26 +1142,31 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
                     onExport={exportDataset}
                     exportFormat={exportFormat}
                     onExportFormat={setExportFormat}
+                    onExportCvat={() => setCvatDialog(true)}
+                    onExportLabels={exportCvatLabels}
                     busy={datasetBusy}
                     progress={loadProgress}
                     message={datasetMsg}
                     labelClasses={labelClasses}
-                    onLabelClasses={updateLabelClasses}
+                    labelSpecs={labelSpecs}
+                    onLabelSpecs={updateLabelSpecs}
                     onSave={saveDataset}
                     saving={saving}
                     unsaved={unsaved}
                   />
 
-                {/* Weather simulation */}
-                <div className="p-3 rounded-sm bg-[#21272a] border border-[#343a3f] space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-mono-tech text-slate-200 flex items-center gap-1.5">
-                      <CloudRain className="w-3.5 h-3.5 text-acc" />
-                      {t('Weather simulation', 'Mô phỏng thời tiết')}
-                    </span>
-                    <span className="text-xs font-mono-tech font-semibold text-acc">{weather.rainMmH} mm/h</span>
-                  </div>
-
+                <button
+                  onClick={() => setWeatherOpen((v) => !v)}
+                  aria-expanded={weatherOpen}
+                  className="w-full h-11 px-1 flex items-center gap-2 text-[13px] text-st-text hover:text-acc cursor-pointer border-t border-st-border"
+                >
+                  <CloudRain className="w-4 h-4 text-acc" />
+                  <span className="flex-1 text-left">{t('Weather', 'Thời tiết')}</span>
+                  <span className="text-xs text-st-muted">{weather.rainMmH} mm/h</span>
+                  <ChevronDown className={`w-4 h-4 text-st-muted transition-transform ${weatherOpen ? 'rotate-180' : ''}`} />
+                </button>
+                {weatherOpen && (
+                  <div className="pb-3 space-y-3">
                   <div className="grid grid-cols-5 gap-1">
                     {(
                       [
@@ -962,7 +1180,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
                       <button
                         key={key}
                         onClick={() => setW(WEATHER_PRESETS[key])}
-                        className="py-1 rounded-sm text-[11px] font-mono-tech border border-[#343a3f] bg-[#121619] text-[#a2a9b0] hover:text-white hover:border-acc/60 cursor-pointer"
+                        className="h-9 rounded-md text-xs border border-st-border bg-st-control text-st-muted hover:text-st-text hover:border-acc/60 cursor-pointer"
                       >
                         {label}
                       </button>
@@ -982,39 +1200,48 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
                     10,
                     (v) => setW({ fogVisM: v > 0 && v < 30 ? 30 : v }),
                   )}
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {toggle(t('Tire spray', 'Bụi nước bánh xe'), weather.spray, (v) => setW({ spray: v }))}
+                    {toggle(t('Falling rain', 'Hạt mưa rơi'), weather.animateRain, (v) => setW({ animateRain: v }))}
+                  </div>
+
+                    <button onClick={() => setWeatherMore((v) => !v)} className="text-xs text-st-muted hover:text-st-text cursor-pointer" aria-expanded={weatherMore}>
+                      {weatherMore ? t('Fewer options', 'Ẩn tuỳ chọn nâng cao') : t('More options', 'Tuỳ chọn nâng cao')}
+                    </button>
+                    {weatherMore && (
+                      <div className="space-y-3">
                   {slider('Backscatter', weather.backscatter, `${Math.round(weather.backscatter * 100)}%`, 0, 1, 0.05, (v) =>
                     setW({ backscatter: v }),
                   )}
                   {slider(t('Sensor max range', 'Tầm xa tối đa của Sensor'), weather.maxRange, `${weather.maxRange} m`, 20, 100, 5, (v) =>
                     setW({ maxRange: v }),
                   )}
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {toggle(t('Tire spray', 'Bụi nước bánh xe'), weather.spray, (v) => setW({ spray: v }))}
-                    {toggle(t('Falling rain', 'Hạt mưa rơi'), weather.animateRain, (v) => setW({ animateRain: v }))}
+                      </div>
+                    )}
                   </div>
+                )}
 
-                  <div className="pt-1.5 border-t border-[#343a3f] grid grid-cols-2 gap-x-2 gap-y-0.5 text-[11px] font-mono-tech">
-                    <span className="text-[#a2a9b0]">α ({t('extinction', 'suy hao')})</span>
-                    <span className="text-right text-white">{alpha.toFixed(4)} /m</span>
-                    <span className="text-[#a2a9b0]">{t('Half-power range', 'Tầm còn 50% tín hiệu')}</span>
-                    <span className="text-right text-acc">{effRange.toFixed(0)} m</span>
-                  </div>
-                </div>
-
-                {/* Rendering options */}
-                <div className="p-3 rounded-sm bg-[#21272a] border border-[#343a3f] space-y-3">
-                  <div className="text-[11px] font-mono-tech text-[#a2a9b0]">
-                    {t('Point cloud colours', 'Bảng màu Point Cloud')}
-                  </div>
+                <button
+                  onClick={() => setViewOpen((v) => !v)}
+                  aria-expanded={viewOpen}
+                  className="w-full h-11 px-1 flex items-center gap-2 text-[13px] text-st-text hover:text-acc cursor-pointer border-t border-st-border"
+                >
+                  <Sliders className="w-4 h-4 text-acc" />
+                  <span className="flex-1 text-left">{t('Display', 'Hiển thị')}</span>
+                  
+                  <ChevronDown className={`w-4 h-4 text-st-muted transition-transform ${viewOpen ? 'rotate-180' : ''}`} />
+                </button>
+                {viewOpen && (
+                  <div className="pb-3 space-y-3">
                   <div className="grid grid-cols-2 gap-1.5">
                     {(['cinema', 'physics', 'intensity', 'height'] as ColorMode[]).map((m) => (
                       <button
                         key={m}
                         onClick={() => setColorMode(m)}
-                        className={`py-1.5 px-2 rounded-sm text-[11px] font-mono-tech capitalize border cursor-pointer ${
+                        className={`h-9 px-2 rounded-md text-xs capitalize border cursor-pointer ${
                           colorMode === m
                             ? 'bg-acc/15 border-acc text-acc'
-                            : 'bg-[#121619] border-[#343a3f] text-[#a2a9b0] hover:text-white'
+                            : 'bg-st-control border-st-border text-st-muted hover:text-st-text'
                         }`}
                       >
                         {t(m, ({ cinema: 'điện ảnh', physics: 'vật lý', intensity: 'intensity', height: 'độ cao' } as Record<ColorMode, string>)[m])}
@@ -1023,7 +1250,8 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
                   </div>
 
                   {slider(t('Point size', 'Kích thước điểm'), pointSize, pointSize.toFixed(2), 0.08, 0.3, 0.01, setPointSize)}
-                </div>
+                  </div>
+                )}
               </div>
             )}
           </aside>
@@ -1049,7 +1277,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
         >
           {dragOver && (
             <div className="absolute inset-0 z-30 bg-acc/10 border-2 border-dashed border-acc flex items-center justify-center pointer-events-none">
-              <div className="px-4 py-3 rounded-sm bg-[#121619] border border-acc text-sm font-mono-tech text-acc">
+              <div className="px-4 py-3 rounded-sm bg-st-panel border border-acc text-sm font-mono-tech text-acc">
                 {t('Drop point clouds (.bin .pcd .ply .xyz) and label .json files', 'Thả point cloud (.bin .pcd .ply .xyz) và file label .json')}
               </div>
             </div>
@@ -1076,10 +1304,18 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
               annotations={sceneAnnotations}
               onChange={setSceneAnnotations}
               newTrackId={newTrackId}
+              frameIndex={frameIndex}
+              frameCount={frameOrder.length}
+              onGotoFrame={gotoFrame}
+              getTrackSpan={getTrackSpan}
+              onSetTrackRange={applyTrackRange}
+              trackSpeeds={trackSpeedsHere}
               autoThreshold={autoThreshold}
               onAutoThreshold={updateAutoThreshold}
               exportFormat={exportFormat}
               labelClasses={labelClasses}
+              labelSpecs={labelSpecs}
+              onSetTrackAttribute={setTrackAttribute}
             />
 
           </>
@@ -1109,12 +1345,12 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
             </div>
           ) : (
             <div className="flex-1 flex items-center justify-center p-6">
-              <div className="max-w-md w-full flex flex-col items-center text-center gap-3 px-6 py-10 rounded-sm border-2 border-dashed border-[#343a3f]">
+              <div className="max-w-md w-full flex flex-col items-center text-center gap-3 px-6 py-10 rounded-sm border-2 border-dashed border-st-border">
                 <UploadCloud className="w-10 h-10 text-acc" />
-                <div className="text-sm font-semibold text-white">
+                <div className="text-sm font-semibold text-st-text">
                   {t('No point cloud loaded', 'Chưa có point cloud nào')}
                 </div>
-                <p className="text-xs text-[#a2a9b0] leading-relaxed">
+                <p className="text-xs text-st-muted leading-relaxed">
                   {t(
                     'Drag & drop point clouds (.bin .pcd .ply .xyz) and label .json files here, or pick them from your computer.',
                     'Kéo thả point cloud (.bin .pcd .ply .xyz) và file label .json vào đây, hoặc chọn từ máy tính.',
@@ -1146,11 +1382,11 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
 
           {/* BOTTOM TIMELINE & CAMERA BAR */}
           {activeFrame && (
-            <div className="h-11 shrink-0 bg-[#121619] border-t border-[#343a3f] px-3 flex items-center justify-between gap-4">
+            <div className="h-11 shrink-0 bg-st-panel border-t border-st-border px-3 flex items-center justify-between gap-4">
               <div className="flex items-center gap-2 min-w-0 flex-1">
                 <button
                   onClick={() => stepScene(-1)}
-                  className="p-1.5 rounded-sm bg-[#21272a] hover:bg-[#2c3438] border border-[#343a3f] text-slate-200 cursor-pointer"
+                  className="p-1.5 rounded-sm bg-st-control hover:bg-st-hover border border-st-border text-st-text cursor-pointer"
                   title={`${t('Previous scene', 'Scene trước')} (D)`}
                 >
                   <SkipBack className="w-3.5 h-3.5" />
@@ -1164,15 +1400,15 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
                 </button>
                 <button
                   onClick={() => stepScene(1)}
-                  className="p-1.5 rounded-sm bg-[#21272a] hover:bg-[#2c3438] border border-[#343a3f] text-slate-200 cursor-pointer"
+                  className="p-1.5 rounded-sm bg-st-control hover:bg-st-hover border border-st-border text-st-text cursor-pointer"
                   title={`${t('Next scene', 'Scene tiếp theo')} (F)`}
                 >
                   <SkipForward className="w-3.5 h-3.5" />
                 </button>
 
-                <span className="text-[11px] font-mono-tech text-[#a2a9b0] truncate">
+                <span className="text-[11px] font-mono-tech text-st-muted truncate">
                   {t('Dataset', 'Dataset')} {uploaded.findIndex((f) => f.id === activeFrame.id) + 1}/{uploaded.length} ·{' '}
-                  <span className="text-slate-200">{activeFrame.name}</span>
+                  <span className="text-st-text">{activeFrame.name}</span>
                 </span>
               </div>
 
@@ -1189,8 +1425,8 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
                       onClick={() => setCameraPreset(cam.id)}
                       className={`px-2 py-1 rounded-sm text-[11px] font-mono-tech border cursor-pointer ${
                         cameraPreset === cam.id
-                          ? 'bg-[#21272a] border-acc text-acc'
-                          : 'bg-transparent border-[#343a3f] text-[#a2a9b0] hover:text-white'
+                          ? 'bg-st-control border-acc text-acc'
+                          : 'bg-transparent border-st-border text-st-muted hover:text-st-text'
                       }`}
                     >
                       {cam.label}

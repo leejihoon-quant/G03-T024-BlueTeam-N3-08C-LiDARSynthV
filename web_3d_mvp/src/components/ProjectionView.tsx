@@ -144,6 +144,7 @@ export const ProjectionView: React.FC<ProjectionViewProps> = ({
     const vs = new Float32Array(n);
     const shade = new Uint8Array(n); // 0..SHADES-1 height bucket (batched drawing)
     const inside = new Uint8Array(n);
+    const kind = new Uint8Array(n); // 0 surface · 1 raindrop backscatter · 2 tyre spray (label column of a simulated frame)
     const depthHalf = axis === 'side' ? frame.dy / 2 + 0.4 : frame.dx / 2 + 0.4;
     const bottom = frame.cz - frame.dz / 2;
     let m = 0;
@@ -157,6 +158,8 @@ export const ProjectionView: React.FC<ProjectionViewProps> = ({
       const [lx, ly, lz] = toLocal(frame, x, y, z);
       us[m] = u;
       vs[m] = v;
+      const lab = pointsBuffer[i * STRIDE + 4];
+      kind[m] = lab === 3 ? 1 : lab === 4 ? 2 : 0;
       inside[m] = Math.abs(lx) <= frame.dx / 2 && Math.abs(ly) <= frame.dy / 2 && Math.abs(lz) <= frame.dz / 2 ? 1 : 0;
       shade[m] = axis === 'top' ? Math.round(Math.min(1, Math.max(0, (z - bottom + 0.3) / 3)) * (SHADES - 1)) : SHADES >> 1;
       m++;
@@ -170,7 +173,7 @@ export const ProjectionView: React.FC<ProjectionViewProps> = ({
     const uMax = pct(us, 0.99);
     const vMin = pct(vs, 0.01);
     const vMax = pct(vs, 0.99);
-    return { us, vs, shade, inside, m, uMin, uMax, vMin, vMax };
+    return { us, vs, shade, inside, kind, m, uMin, uMax, vMin, vMax };
   }, [pointsBuffer, frame, axis]);
 
   /** Zoom level at which the whole map fits; zooming out further than ~2× that only shrinks it to a dot. */
@@ -272,17 +275,25 @@ export const ProjectionView: React.FC<ProjectionViewProps> = ({
     // Batched: one path per colour bucket (one fill() call each) — fast even for 100k+ points
     const paths = Array.from({ length: SHADES }, () => new Path2D());
     const inPath = new Path2D();
+    const rainPath = new Path2D();
+    const sprayPath = new Path2D();
     for (let i = 0; i < cloud.m; i++) {
       const sx = Math.round(cx + (cloud.us[i] - pan[0]) * k);
       const sy = Math.round(cy - (cloud.vs[i] - pan[1]) * k);
       if (sx < -sIn || sy < -sIn || sx > DW + sIn || sy > DH + sIn) continue;
-      if (cloud.inside[i]) inPath.rect(sx - oIn, sy - oIn, sIn, sIn);
+      if (cloud.kind[i] === 1) rainPath.rect(sx - o0, sy - o0, s0, s0);
+      else if (cloud.kind[i] === 2) sprayPath.rect(sx - o0, sy - o0, s0, s0);
+      else if (cloud.inside[i]) inPath.rect(sx - oIn, sy - oIn, sIn, sIn);
       else paths[cloud.shade[i]].rect(sx - o0, sy - o0, s0, s0);
     }
     paths.forEach((p, b) => {
       ctx.fillStyle = SHADE_COLORS[b];
       ctx.fill(p);
     });
+    ctx.fillStyle = '#f43f5e';
+    ctx.fill(rainPath);
+    ctx.fillStyle = '#c084fc';
+    ctx.fill(sprayPath);
     ctx.fillStyle = color0;
     ctx.fill(inPath);
   }, [cloud, scale, pan, W, H, maximized, color0]);
@@ -376,7 +387,7 @@ export const ProjectionView: React.FC<ProjectionViewProps> = ({
   return (
     <div
       ref={wrapRef}
-      className={`relative min-w-0 bg-black border rounded-sm overflow-hidden ${
+      className={`st-dark group relative min-w-0 bg-black border rounded-sm overflow-hidden ${
         maximized ? 'w-full h-full border-acc/50' : 'flex-1 border-[#343a3f]'
       }`}
     >
@@ -388,7 +399,7 @@ export const ProjectionView: React.FC<ProjectionViewProps> = ({
         </span>
       <div className="shrink-0 flex items-center gap-1 pointer-events-auto">
         {box && (
-          <>
+          <span className={`flex items-center gap-1 transition-opacity ${maximized ? '' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'}`}>
             <button className={ctl} onClick={() => zoomBy(1 / 1.4)} title={labels?.zoomOut}>
               <Minus className="w-3 h-3" />
             </button>
@@ -401,7 +412,7 @@ export const ProjectionView: React.FC<ProjectionViewProps> = ({
             <button className={ctl} onClick={fitWhole} title={labels?.whole} data-action="whole-map">
               <Globe2 className="w-3 h-3" />
             </button>
-          </>
+          </span>
         )}
         {onToggleMaximize && (
           <button className={ctl} onClick={onToggleMaximize} title={maximized ? labels?.restore : labels?.maximize}>
