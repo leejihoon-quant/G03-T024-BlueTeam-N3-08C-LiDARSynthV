@@ -79,7 +79,7 @@ export const LangToggle: React.FC<LangToggleProps> = ({ variant = 'dark', classN
     variant === 'light'
       ? 'border-slate-300 bg-white'
       : variant === 'studio'
-        ? 'border-[#343a3f] bg-black/40 rounded-sm'
+        ? 'border-st-border bg-st-control rounded-sm'
         : 'border-white/25 bg-white/10 backdrop-blur-md';
 
   const btn = (active: boolean) => {
@@ -88,8 +88,8 @@ export const LangToggle: React.FC<LangToggleProps> = ({ variant = 'dark', classN
     }
     if (variant === 'studio') {
       return active
-        ? 'bg-[#21272a] text-acc border border-[#343a3f]'
-        : 'text-[#a2a9b0] hover:text-white border border-transparent';
+        ? 'bg-st-panel text-acc border border-st-border'
+        : 'text-st-muted hover:text-st-text border border-transparent';
     }
     return active ? 'bg-white text-[#0A092F]' : 'text-white/80 hover:text-white';
   };

@@ -1,0 +1,386 @@
+{
+ "format": "LiDARSynthV-cuboid-v1",
+ "scene_id": "scene-0796_01",
+ "sample_token": "17723c0411434e48875a93de4db0ecba",
+ "forward_axis": "y",
+ "objects": [
+  {
+   "id": "nusc_f0ba63",
+   "label": "pedestrian",
+   "position": {
+    "x": 20.647,
+    "y": 23.601,
+    "z": -0.769
+   },
+   "dimensions": {
+    "length": 0.784,
+    "width": 0.793,
+    "height": 1.739
+   },
+   "yaw": -1.6381,
+   "track_id": "nusc_f0ba63",
+   "keyframe": true,
+   "source": "gt"
+  },
+  {
+   "id": "nusc_1e425c",
+   "label": "car",
+   "position": {
+    "x": 10.435,
+    "y": 5.441,
+    "z": -0.953
+   },
+   "dimensions": {
+    "length": 4.875,
+    "width": 1.788,
+    "height": 1.653
+   },
+   "yaw": -1.6238,
+   "track_id": "nusc_1e425c",
+   "keyframe": true,
+   "source": "gt"
+  },
+  {
+   "id": "nusc_d0d878",
+   "label": "motorbike",
+   "position": {
+    "x": -6.833,
+    "y": 13.377,
+    "z": -0.901
+   },
+   "dimensions": {
+    "length": 2.072,
+    "width": 0.702,
+    "height": 1.619
+   },
+   "yaw": 1.6151,
+   "track_id": "nusc_d0d878",
+   "keyframe": true,
+   "source": "gt"
+  },
+  {
+   "id": "nusc_4f204c",
+   "label": "car",
+   "position": {
+    "x": 12.946,
+    "y": 2.156,
+    "z": -0.904
+   },
+   "dimensions": {
+    "length": 4.751,
+    "width": 1.957,
+    "height": 1.592
+   },
+   "yaw": -1.5889,
+   "track_id": "nusc_4f204c",
+   "keyframe": true,
+   "source": "gt"
+  },
+  {
+   "id": "nusc_693858",
+   "label": "car",
+   "position": {
+    "x": 2.229,
+    "y": -30.439,
+    "z": -0.545
+   },
+   "dimensions": {
+    "length": 4.455,
+    "width": 1.834,
+    "height": 1.578
+   },
+   "yaw": 1.5463,
+   "track_id": "nusc_693858",
+   "keyframe": true,
+   "source": "gt"
+  },
+  {
+   "id": "nusc_a9ba2f",
+   "label": "pedestrian",
+   "position": {
+    "x": -6.485,
+    "y": -45.898,
+    "z": -0.157
+   },
+   "dimensions": {
+    "length": 0.737,
+    "width": 0.809,
+    "height": 1.658
+   },
+   "yaw": 1.5471,
+   "track_id": "nusc_a9ba2f",
+   "keyframe": true,
+   "source": "gt"
+  },
+  {
+   "id": "nusc_dd2a36",
+   "label": "car",
+   "position": {
+    "x": 37.193,
+    "y": 1.998,
+    "z": -0.788
+   },
+   "dimensions": {
+    "length": 4.199,
+    "width": 1.868,
+    "height": 1.816
+   },
+   "yaw": 2.0122,
+   "track_id": "nusc_dd2a36",
+   "keyframe": true,
+   "source": "gt"
+  },
+  {
+   "id": "nusc_5dc468",
+   "label": "car",
+   "position": {
+    "x": 3.454,
+    "y": 49.815,
+    "z": -1.061
+   },
+   "dimensions": {
+    "length": 4.579,
+    "width": 1.983,
+    "height": 1.626
+   },
+   "yaw": 1.5529,
+   "track_id": "nusc_5dc468",
+   "keyframe": true,
+   "source": "gt"
+  },
+  {
+   "id": "nusc_2f4541",
+   "label": "car",
+   "position": {
+    "x": -39.924,
+    "y": 5.58,
+    "z": 0.836
+   },
+   "dimensions": {
+    "length": 4.282,
+    "width": 1.803,
+    "height": 1.868
+   },
+   "yaw": 0.0605,
+   "track_id": "nusc_2f4541",
+   "keyframe": true,
+   "source": "gt"
+  },
+  {
+   "id": "nusc_3c988d",
+   "label": "car",
+   "position": {
+    "x": 11.807,
+    "y": 28.529,
+    "z": -1.012
+   },
+   "dimensions": {
+    "length": 4.751,
+    "width": 1.957,
+    "height": 1.543
+   },
+   "yaw": -1.6238,
+   "track_id": "nusc_3c988d",
+   "keyframe": true,
+   "source": "gt"
+  },
+  {
+   "id": "nusc_39a7bd",
+   "label": "car",
+   "position": {
+    "x": -0.487,
+    "y": -39.65,
+    "z": -0.151
+   },
+   "dimensions": {
+    "length": 4.398,
+    "width": 2.06,
+    "height": 1.754
+   },
+   "yaw": 1.5492,
+   "track_id": "nusc_39a7bd",
+   "keyframe": true,
+   "source": "gt"
+  },
+  {
+   "id": "nusc_ae873f",
+   "label": "pedestrian",
+   "position": {
+    "x": 20.012,
+    "y": -41.341,
+    "z": -0.569
+   },
+   "dimensions": {
+    "length": 0.36,
+    "width": 0.432,
+    "height": 2
+   },
+   "yaw": 1.704,
+   "track_id": "nusc_ae873f",
+   "keyframe": true,
+   "source": "gt"
+  },
+  {
+   "id": "nusc_c2f164",
+   "label": "car",
+   "position": {
+    "x": 18.536,
+    "y": -57.913,
+    "z": 0.263
+   },
+   "dimensions": {
+    "length": 4.319,
+    "width": 1.876,
+    "height": 1.704
+   },
+   "yaw": -1.3351,
+   "track_id": "nusc_c2f164",
+   "keyframe": true,
+   "source": "gt"
+  },
+  {
+   "id": "nusc_3412b7",
+   "label": "pedestrian",
+   "position": {
+    "x": -15.831,
+    "y": 7.971,
+    "z": 0.068
+   },
+   "dimensions": {
+    "length": 0.635,
+    "width": 0.594,
+    "height": 1.762
+   },
+   "yaw": -1.6905,
+   "track_id": "nusc_3412b7",
+   "keyframe": true,
+   "source": "gt"
+  },
+  {
+   "id": "nusc_2dd2b2",
+   "label": "car",
+   "position": {
+    "x": 8.036,
+    "y": 28.133,
+    "z": -0.951
+   },
+   "dimensions": {
+    "length": 4.614,
+    "width": 1.85,
+    "height": 1.8
+   },
+   "yaw": -2.2154,
+   "track_id": "nusc_2dd2b2",
+   "keyframe": true,
+   "source": "gt"
+  },
+  {
+   "id": "nusc_569374",
+   "label": "pedestrian",
+   "position": {
+    "x": -6.022,
+    "y": -50.964,
+    "z": 0.3
+   },
+   "dimensions": {
+    "length": 0.737,
+    "width": 0.809,
+    "height": 1.658
+   },
+   "yaw": 1.5471,
+   "track_id": "nusc_569374",
+   "keyframe": true,
+   "source": "gt"
+  },
+  {
+   "id": "nusc_afa497",
+   "label": "pedestrian",
+   "position": {
+    "x": -5.362,
+    "y": 44.371,
+    "z": -1.294
+   },
+   "dimensions": {
+    "length": 0.729,
+    "width": 0.654,
+    "height": 1.674
+   },
+   "yaw": -1.6045,
+   "track_id": "nusc_afa497",
+   "keyframe": true,
+   "source": "gt"
+  },
+  {
+   "id": "nusc_af8f1a",
+   "label": "pedestrian",
+   "position": {
+    "x": -6.716,
+    "y": -52.189,
+    "z": -0.024
+   },
+   "dimensions": {
+    "length": 0.737,
+    "width": 0.809,
+    "height": 1.658
+   },
+   "yaw": 1.5471,
+   "track_id": "nusc_af8f1a",
+   "keyframe": true,
+   "source": "gt"
+  },
+  {
+   "id": "nusc_343a0d",
+   "label": "pedestrian",
+   "position": {
+    "x": 21.824,
+    "y": -22.89,
+    "z": -0.259
+   },
+   "dimensions": {
+    "length": 0.414,
+    "width": 0.355,
+    "height": 1.784
+   },
+   "yaw": 1.704,
+   "track_id": "nusc_343a0d",
+   "keyframe": true,
+   "source": "gt"
+  },
+  {
+   "id": "nusc_ce2f7b",
+   "label": "car",
+   "position": {
+    "x": 5.256,
+    "y": 80.748,
+    "z": -0.316
+   },
+   "dimensions": {
+    "length": 4.579,
+    "width": 2.077,
+    "height": 1.794
+   },
+   "yaw": 1.4959,
+   "track_id": "nusc_ce2f7b",
+   "keyframe": true,
+   "source": "gt"
+  },
+  {
+   "id": "nusc_123975",
+   "label": "pedestrian",
+   "position": {
+    "x": -6.085,
+    "y": 44.51,
+    "z": -1.355
+   },
+   "dimensions": {
+    "length": 0.664,
+    "width": 0.654,
+    "height": 1.674
+   },
+   "yaw": -1.6918,
+   "track_id": "nusc_123975",
+   "keyframe": true,
+   "source": "gt"
+  }
+ ]
+}

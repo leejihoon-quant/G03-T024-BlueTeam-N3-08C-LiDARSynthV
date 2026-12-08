@@ -72,7 +72,29 @@ export async function uploadFrame(frame: UploadedFrame): Promise<string> {
     headers: { 'Content-Type': 'application/octet-stream' },
     body,
   });
+  if (frame.pose || frame.timestamp != null) rememberSequence(r.point_cloud.id, { timestamp: frame.timestamp, pose: frame.pose });
   return r.point_cloud.id;
+}
+
+/**
+ * Capture time and ego pose from a sequence sidecar (sequence.json), kept per saved cloud in this browser so a
+ * reloaded sequence still interpolates tracks in the world frame and measures their speed.
+ */
+type SequenceMeta = Pick<UploadedFrame, 'timestamp' | 'pose'>;
+const SEQ_KEY = 'lidarsynthv.sequenceMeta.v1';
+const readSequence = (): Record<string, SequenceMeta> => {
+  try {
+    return JSON.parse(localStorage.getItem(SEQ_KEY) ?? '{}');
+  } catch {
+    return {};
+  }
+};
+function rememberSequence(cloudId: string, meta: SequenceMeta) {
+  try {
+    localStorage.setItem(SEQ_KEY, JSON.stringify({ ...readSequence(), [cloudId]: meta }));
+  } catch {
+    /* storage full or disabled: the sequence just loses its poses on reload */
+  }
 }
 
 export const listSavedClouds = () => call<{ point_clouds: SavedCloud[] }>('/api/point-clouds').then((r) => r.point_clouds);
@@ -85,7 +107,8 @@ export async function loadSavedFrame(c: SavedCloud): Promise<UploadedFrame> {
   // A text file was stored as .bin: parse it under a .bin name, then show the original name.
   const parseName = c.file_name.toLowerCase().endsWith(`.${c.file_format}`) ? c.file_name : `${c.file_name}.${c.file_format}`;
   const frame = await readPointCloudFile(new File([bytes], parseName), { forward: 'y', binLayout: c.point_schema?.layout ?? 'auto' });
-  return { ...frame, id: `pc_${c.id}`, name: frame.name.replace(/\.(xyz|txt|csv)$/i, ''), fileName: c.file_name, cloudId: c.id };
+  const seq = readSequence()[c.id];
+  return { ...frame, ...seq, id: `pc_${c.id}`, name: frame.name.replace(/\.(xyz|txt|csv)$/i, ''), fileName: c.file_name, cloudId: c.id };
 }
 
 export const loadLabels = (cloudId: string) =>

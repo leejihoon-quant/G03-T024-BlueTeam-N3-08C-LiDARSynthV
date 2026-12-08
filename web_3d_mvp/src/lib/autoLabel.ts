@@ -318,6 +318,10 @@ export const SIZE_STATS: Record<ObjClass, SizeStat> = {
   motorbike: { l: [2.0, 0.3], w: [0.8, 0.2], h: [1.25, 0.3], prior: 0.8 },
   bicycle: { l: [1.7, 0.25], w: [0.6, 0.15], h: [1.2, 0.25], prior: 0.5 },
   pedestrian: { l: [0.7, 0.2], w: [0.65, 0.2], h: [1.72, 0.2], prior: 1 },
+  bus: { l: [11.0, 1.5], w: [2.9, 0.2], h: [3.4, 0.35], prior: 0.35 },
+  // VN composites: annotator-only classes, never proposed by auto-label (prior 0)
+  cargo_motorbike: { l: [2.2, 0.3], w: [1.1, 0.2], h: [1.7, 0.3], prior: 0 },
+  cargo_tricycle: { l: [2.9, 0.3], w: [1.35, 0.2], h: [1.5, 0.3], prior: 0 },
 };
 
 /**
@@ -409,6 +413,7 @@ export function autoLabelSceneDetailed(buf: Float32Array, options: AutoLabelOpti
     let best: ObjClass | null = null;
     let bestLike = 0;
     for (const c of OBJ_CLASSES) {
+      if (SIZE_STATS[c].prior <= 0) continue;
       const like = sizeLikelihood(c, rect.l, rect.w, hMax);
       if (like > bestLike) {
         bestLike = like;

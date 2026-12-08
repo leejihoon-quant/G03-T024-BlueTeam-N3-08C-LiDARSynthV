@@ -19,7 +19,7 @@ import {
 } from '../data/realMetrics';
 
 interface LandingPageProps {
-  onOpenStudio: (initialTab?: '3d' | 'split' | 'roi') => void;
+  onOpenStudio: (initialTab?: 'synth' | 'split' | 'roi') => void;
   onOpenVideo: () => void;
 }
 
@@ -62,18 +62,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             onClick={() => scrollToSection('top')}
             className="flex items-center gap-2.5 group cursor-pointer"
           >
-            {scrolled ? (
-              // The wordmark's white "LiDAR" disappears on the light scrolled header,
-              // so show the round mark with dark text there instead.
-              <>
-                <img src="/brand/logo-mark.png" alt="" className="w-9 h-9 select-none" draggable={false} />
-                <span className="font-display font-semibold text-lg tracking-[-0.04em] text-[#0A092F]">
-                  LiDARSynth<span className="text-[#00E0FF]">V</span>
-                </span>
-              </>
-            ) : (
-              <img src="/brand/logo-wordmark.png" alt="LiDARSynthV" className="h-9 w-auto select-none" draggable={false} />
-            )}
+            {/* dark ink on the light scrolled header, light ink over the dark hero */}
+            <img
+              src={scrolled ? '/brand/vsynthetic-wordmark-light.svg' : '/brand/vsynthetic-wordmark-dark.svg'}
+              alt="VSynthetic"
+              className="h-10 w-auto select-none"
+              draggable={false}
+            />
           </button>
 
           <nav className="hidden md:flex items-center gap-8 text-sm font-medium">
@@ -112,7 +107,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <LangToggle variant={scrolled ? 'light' : 'dark'} />
           <button
             type="button"
-            onClick={() => onOpenStudio('split')}
+            onClick={() => onOpenStudio('synth')}
             className={`wayve-pill px-5 py-2 rounded-[1.5em] text-sm font-semibold flex items-center gap-2 cursor-pointer border ${
               scrolled
                 ? 'bg-[#0A092F] text-white border-[#0A092F]'
@@ -172,14 +167,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
             <p className="text-base sm:text-lg text-slate-300 max-w-2xl leading-relaxed">
               {t(
-                'Monsoon downpours, wet specular asphalt, and dense motorbike traffic blind clear-weather autonomous detectors. LiDARSynthV synthesizes physically calibrated rain and ground-aligned Southeast Asian road users directly in 3D point clouds—with 100% automatic 3D labels.',
-                'Mưa gió mùa xối xả, mặt đường ướt phản xạ gương và mật độ xe máy dày đặc khiến các detector tự hành huấn luyện trong thời tiết khô ráo bị "mù". LiDARSynthV tổng hợp mưa đã được calibration theo vật lý và chèn người tham gia giao thông Đông Nam Á bám sát mặt đường trực tiếp vào point cloud 3D—kèm 100% label 3D tự động.',
+                'Monsoon downpours, wet specular asphalt, and dense motorbike traffic blind clear-weather autonomous detectors. VSynthetic synthesizes physically calibrated rain and ground-aligned Southeast Asian road users directly in 3D point clouds—with 100% automatic 3D labels.',
+                'Mưa gió mùa xối xả, mặt đường ướt phản xạ gương và mật độ xe máy dày đặc khiến các detector tự hành huấn luyện trong thời tiết khô ráo bị "mù". VSynthetic tổng hợp mưa đã được calibration theo vật lý và chèn người tham gia giao thông Đông Nam Á bám sát mặt đường trực tiếp vào point cloud 3D—kèm 100% label 3D tự động.',
               )}
             </p>
 
             <div className="flex flex-wrap items-center gap-3.5 pt-2">
               <button
-                onClick={() => onOpenStudio('split')}
+                onClick={() => onOpenStudio('synth')}
                 className="wayve-pill px-6 py-3.5 rounded-[1.5em] bg-white text-[#0A092F] font-semibold text-sm flex items-center gap-2.5 cursor-pointer border border-white"
               >
                 {t('Open Interactive 3D Studio', 'Mở 3D Studio tương tác')}
@@ -275,7 +270,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <p>
                     Collecting and manually annotating 3D LiDAR rain frames costs roughly{' '}
                     <strong className="text-[#0A092F]">114 seconds per bounding box</strong> and cannot
-                    safely stage near-miss edge cases. <strong className="text-[#0A092F]">LiDARSynthV</strong>{' '}
+                    safely stage near-miss edge cases. <strong className="text-[#0A092F]">VSynthetic</strong>{' '}
                     turns every existing clear-weather fleet scan into calibrated monsoon training data
                     with exact ground-truth labels ready for CenterPoint-Pillars training.
                   </p>
@@ -293,7 +288,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     Thu thập và annotation thủ công các frame LiDAR 3D trong mưa tốn khoảng{' '}
                     <strong className="text-[#0A092F]">114 giây cho mỗi bounding box</strong> và không
                     thể dàn dựng an toàn các tình huống suýt va chạm.{' '}
-                    <strong className="text-[#0A092F]">LiDARSynthV</strong> biến mọi bản quét trời quang
+                    <strong className="text-[#0A092F]">VSynthetic</strong> biến mọi bản quét trời quang
                     sẵn có của đội xe thành dữ liệu training mưa gió mùa đã calibration, kèm label
                     ground truth chính xác, sẵn sàng để huấn luyện CenterPoint-Pillars.
                   </p>
@@ -602,7 +597,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <div className="text-xl font-mono-tech font-semibold text-red-400 mt-1">18</div>
                 </div>
                 <div className="p-3 rounded-lg bg-[#00FF66]/10 border border-[#00FF66]/35">
-                  <div className="text-[11px] font-mono-tech text-[#00FF66]">LiDARSynthV</div>
+                  <div className="text-[11px] font-mono-tech text-[#00FF66]">VSynthetic</div>
                   <div className="text-xl font-mono-tech font-semibold text-[#00FF66] mt-1">50</div>
                 </div>
               </div>
@@ -641,7 +636,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               onClick={() => onOpenStudio('split')}
               className="wayve-pill px-7 py-3.5 rounded-[1.5em] bg-white text-[#0A092F] font-semibold text-sm flex items-center gap-2.5 cursor-pointer border border-white"
             >
-              {t('Launch LiDARSynthV Studio', 'Mở LiDARSynthV Studio')}
+              {t('Launch VSynthetic Studio', 'Mở VSynthetic Studio')}
               <ArrowRight className="w-4 h-4" />
             </button>
             <button

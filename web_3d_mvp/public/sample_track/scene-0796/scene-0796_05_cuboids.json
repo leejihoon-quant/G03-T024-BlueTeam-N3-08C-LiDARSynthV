@@ -1,0 +1,242 @@
+{
+ "format": "LiDARSynthV-cuboid-v1",
+ "scene_id": "scene-0796_05",
+ "sample_token": "4aaaf68b9f9f45968a4e862eb03e17ea",
+ "forward_axis": "y",
+ "objects": [
+  {
+   "id": "nusc_f0ba63",
+   "label": "pedestrian",
+   "position": {
+    "x": 20.043,
+    "y": -2.209,
+    "z": -0.905
+   },
+   "dimensions": {
+    "length": 0.784,
+    "width": 0.793,
+    "height": 1.739
+   },
+   "yaw": -1.6329,
+   "track_id": "nusc_f0ba63",
+   "keyframe": true,
+   "source": "gt"
+  },
+  {
+   "id": "nusc_1e425c",
+   "label": "car",
+   "position": {
+    "x": 10.149,
+    "y": -49.372,
+    "z": -1.904
+   },
+   "dimensions": {
+    "length": 4.875,
+    "width": 1.788,
+    "height": 1.653
+   },
+   "yaw": -1.5662,
+   "track_id": "nusc_1e425c",
+   "keyframe": true,
+   "source": "gt"
+  },
+  {
+   "id": "nusc_d0d878",
+   "label": "motorbike",
+   "position": {
+    "x": -7.547,
+    "y": -8.352,
+    "z": -0.892
+   },
+   "dimensions": {
+    "length": 2.072,
+    "width": 0.702,
+    "height": 1.619
+   },
+   "yaw": 1.5593,
+   "track_id": "nusc_d0d878",
+   "keyframe": true,
+   "source": "gt"
+  },
+  {
+   "id": "nusc_4f204c",
+   "label": "car",
+   "position": {
+    "x": 12.83,
+    "y": -43.312,
+    "z": -1.807
+   },
+   "dimensions": {
+    "length": 4.751,
+    "width": 1.957,
+    "height": 1.592
+   },
+   "yaw": -1.5836,
+   "track_id": "nusc_4f204c",
+   "keyframe": true,
+   "source": "gt"
+  },
+  {
+   "id": "nusc_693858",
+   "label": "car",
+   "position": {
+    "x": 2.377,
+    "y": -24.202,
+    "z": -1.614
+   },
+   "dimensions": {
+    "length": 4.455,
+    "width": 1.834,
+    "height": 1.578
+   },
+   "yaw": 1.5487,
+   "track_id": "nusc_693858",
+   "keyframe": true,
+   "source": "gt"
+  },
+  {
+   "id": "nusc_7fd441",
+   "label": "car",
+   "position": {
+    "x": 1.362,
+    "y": 77.173,
+    "z": 2.429
+   },
+   "dimensions": {
+    "length": 5.259,
+    "width": 2.097,
+    "height": 2.124
+   },
+   "yaw": 1.5065,
+   "track_id": "nusc_7fd441",
+   "keyframe": true,
+   "source": "gt"
+  },
+  {
+   "id": "nusc_9cba9c",
+   "label": "bus",
+   "position": {
+    "x": 20.773,
+    "y": -107.772,
+    "z": -0.823
+   },
+   "dimensions": {
+    "length": 12.9,
+    "width": 2.846,
+    "height": 4.581
+   },
+   "yaw": -1.4246,
+   "track_id": "nusc_9cba9c",
+   "keyframe": true,
+   "source": "gt"
+  },
+  {
+   "id": "nusc_3c988d",
+   "label": "car",
+   "position": {
+    "x": 10.149,
+    "y": -24.668,
+    "z": -1.547
+   },
+   "dimensions": {
+    "length": 4.751,
+    "width": 1.957,
+    "height": 1.543
+   },
+   "yaw": -1.6011,
+   "track_id": "nusc_3c988d",
+   "keyframe": true,
+   "source": "gt"
+  },
+  {
+   "id": "nusc_39a7bd",
+   "label": "car",
+   "position": {
+    "x": -0.118,
+    "y": -36.983,
+    "z": -1.732
+   },
+   "dimensions": {
+    "length": 4.398,
+    "width": 2.06,
+    "height": 1.754
+   },
+   "yaw": 1.5545,
+   "track_id": "nusc_39a7bd",
+   "keyframe": true,
+   "source": "gt"
+  },
+  {
+   "id": "nusc_404590",
+   "label": "car",
+   "position": {
+    "x": 10.701,
+    "y": -8.908,
+    "z": -1.15
+   },
+   "dimensions": {
+    "length": 4.751,
+    "width": 1.957,
+    "height": 1.729
+   },
+   "yaw": -1.5836,
+   "track_id": "nusc_404590",
+   "keyframe": true,
+   "source": "gt"
+  },
+  {
+   "id": "nusc_2dd2b2",
+   "label": "car",
+   "position": {
+    "x": 7.537,
+    "y": 4.359,
+    "z": -0.803
+   },
+   "dimensions": {
+    "length": 4.614,
+    "width": 1.85,
+    "height": 1.8
+   },
+   "yaw": -2.2106,
+   "track_id": "nusc_2dd2b2",
+   "keyframe": true,
+   "source": "gt"
+  },
+  {
+   "id": "nusc_afa497",
+   "label": "pedestrian",
+   "position": {
+    "x": -6.244,
+    "y": 18.214,
+    "z": -0.436
+   },
+   "dimensions": {
+    "length": 0.729,
+    "width": 0.654,
+    "height": 1.674
+   },
+   "yaw": -1.6517,
+   "track_id": "nusc_afa497",
+   "keyframe": true,
+   "source": "gt"
+  },
+  {
+   "id": "nusc_343a0d",
+   "label": "pedestrian",
+   "position": {
+    "x": 21.374,
+    "y": -43.333,
+    "z": -1.586
+   },
+   "dimensions": {
+    "length": 0.414,
+    "width": 0.355,
+    "height": 1.784
+   },
+   "yaw": 1.7095,
+   "track_id": "nusc_343a0d",
+   "keyframe": true,
+   "source": "gt"
+  }
+ ]
+}

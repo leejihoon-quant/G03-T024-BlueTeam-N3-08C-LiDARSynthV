@@ -90,8 +90,8 @@ export const REAL_BENCHMARK_ROWS: RealBenchmarkRow[] = [
   },
   {
     id: 'E5_v2',
-    name: 'E5_v2 · LiDARSynthV (Full Engine)',
-    nameVi: 'E5_v2 · LiDARSynthV (Engine đầy đủ)',
+    name: 'E5_v2 · VSynthetic (Full Engine)',
+    nameVi: 'E5_v2 · VSynthetic (Engine đầy đủ)',
     shortDesc: 'Ground-aligned VN Object Bank + Range Image Z-buffer + Calibrated Rain',
     clearMap: 28.84,
     allRainMap: 25.3,

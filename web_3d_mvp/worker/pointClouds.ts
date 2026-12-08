@@ -236,6 +236,18 @@ function cleanBox(v: unknown, i: number): Record<string, unknown> {
     if (typeof b[k] === 'string' && (b[k] as string).length <= 64) out[k] = b[k];
   if (typeof b.score === 'number' && Number.isFinite(b.score)) out.score = b.score;
   for (const k of ['keyframe', 'false_positive', 'mirror', 'outside', 'occluded'] as const) if (typeof b[k] === 'boolean') out[k] = b[k];
+  // Custom label attributes (CVAT-style): name -> string value, bounded
+  const attrs = b.attributes;
+  if (attrs && typeof attrs === 'object' && !Array.isArray(attrs)) {
+    const kept: Record<string, string> = {};
+    for (const [name, v] of Object.entries(attrs as Record<string, unknown>).slice(0, 32)) {
+      if (!name || name.length > 64) continue;
+      if (typeof v === 'string' && v.length <= 256) kept[name] = v;
+      else if (typeof v === 'number' && Number.isFinite(v)) kept[name] = String(v);
+      else if (typeof v === 'boolean') kept[name] = String(v);
+    }
+    if (Object.keys(kept).length) out.attributes = kept;
+  }
   return out;
 }
 

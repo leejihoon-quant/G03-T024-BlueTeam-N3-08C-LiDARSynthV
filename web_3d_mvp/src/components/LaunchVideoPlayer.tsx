@@ -348,7 +348,7 @@ export const LaunchVideoPlayer: React.FC<LaunchVideoPlayerProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            <LangToggle variant="studio" />
+            <LangToggle />
             <button
               onClick={() => setCleanRecordMode(true)}
               className="px-2.5 py-1 text-xs font-mono-tech border border-[#00FF66]/60 text-[#00FF66] hover:bg-[#00FF66]/10 rounded-sm flex items-center gap-1.5"

@@ -25,7 +25,7 @@ import {
 import { LidarViewport, type PickHit } from './LidarViewport';
 import { ProjectionView, type ProjectionAxis } from './ProjectionView';
 import type { Box3D, CameraPreset, ColorMode, SceneManifest } from '../types';
-import type { WeatherSim } from '../lib/weather';
+import { buildCloud, type WeatherSim } from '../lib/weather';
 import {
   type ObjClass,
   autoFitCuboid,
@@ -54,6 +54,7 @@ import {
   onBankPoints,
   placeCandidate,
   reloadObjectBank,
+  retemplate,
   rangePool,
   yawToHeading,
   type Candidate,
@@ -62,6 +63,7 @@ import {
 import { autoLabelSceneDetailed } from '../lib/autoLabel';
 import { boxToSource, type ForwardAxis } from '../lib/pointCloudIO';
 import { deleteMyObject, listMyObjects, saveToObjectBank, type ObjectBankObject } from '../lib/objectBankApi';
+import { attributeValues, type AttrSpec, type LabelSpec } from '../lib/labelClasses';
 
 interface AnnotationWorkspaceProps {
   sceneId: string;
@@ -83,6 +85,20 @@ interface AnnotationWorkspaceProps {
   exportFormat: ExportFormat;
   /** Label classes of the dataset (Dataset panel > Label classes). */
   labelClasses: string[];
+  /** Labels with their CVAT-style attributes (Dataset > Label classes). */
+  labelSpecs?: LabelSpec[];
+  /** Sets an immutable attribute on every frame of a track. */
+  onSetTrackAttribute?: (trackId: string, name: string, value: string) => void;
+  /** Position of this frame in the uploaded sequence, and the sequence length. */
+  frameIndex?: number;
+  frameCount?: number;
+  onGotoFrame?: (i: number) => void;
+  /** Frames a track spans (indices) and its keyframes. */
+  getTrackSpan?: (trackId: string) => { start: number; end: number; keys: number[] } | null;
+  /** Make a track run from frame `start` to frame `end` (indices), CVAT-style. */
+  onSetTrackRange?: (trackId: string, start: number, end: number) => void;
+  /** Ground speed (m/s) of each track on this frame, measured from its neighbouring frames. */
+  trackSpeeds?: Record<string, number>;
 }
 
 /** Height of the Top / Side / Front projection strip (px). */
@@ -96,7 +112,10 @@ type DrawMode = 'shape' | 'track';
 const CLASS_LABEL_VI: Record<string, string> = {
   car: 'Ô tô',
   truck: 'Xe tải',
+  bus: 'Xe buýt',
   motorbike: 'Xe máy',
+  cargo_motorbike: 'Xe máy chở hàng',
+  cargo_tricycle: 'Xe ba gác',
   bicycle: 'Xe đạp',
   pedestrian: 'Người đi bộ',
 };
@@ -127,11 +146,34 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
   onAutoThreshold,
   exportFormat,
   labelClasses,
+  labelSpecs = [],
+  onSetTrackAttribute,
+  frameIndex = 0,
+  frameCount = 1,
+  onGotoFrame,
+  getTrackSpan,
+  onSetTrackRange,
+  trackSpeeds = {},
 }) => {
   const { t, lang } = useI18n();
   const [tool, setTool] = useState<Tool>('draw');
   // Draw mode (CVAT): Shape = this frame only · Track = follows the object over the next frames
   const [drawMode, setDrawMode] = useState<DrawMode>('shape');
+  // Frames a new track (Track mode: draw or insert) runs over, 1-based; null = this frame / last frame
+  const [trackFrom, setTrackFrom] = useState<number | null>(null);
+  const [trackTo, setTrackTo] = useState<number | null>(null);
+  const newTrackSpan = () => {
+    const cur = frameIndex + 1;
+    const a = Math.max(1, Math.min(trackFrom ?? cur, cur));
+    const b = Math.min(frameCount, Math.max(trackTo ?? frameCount, cur));
+    return { a, b };
+  };
+  /** After a track is created on this frame: run it over the chosen frames (it may start before this frame). */
+  const spanNewTrack = (tid: string) => {
+    if (!onSetTrackRange || frameCount < 2) return;
+    const { a, b } = newTrackSpan();
+    setTimeout(() => onSetTrackRange(tid, a - 1, b - 1), 0);
+  };
   const [activeClass, setActiveClass] = useState<string>(() => (labelClasses.includes('motorbike') ? 'motorbike' : labelClasses[0]));
   // The class list can change in the Dataset panel: keep the active class one of them.
   useEffect(() => {
@@ -201,19 +243,22 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
     if (insertedBoxes.length) ensureBankPoints(insertedBoxes.map((b) => b.bank_id));
   }, [insertedBoxes]);
   const bankClasses = useMemo(() => (bank ? [...new Set(bank.objects.map((o) => o.class))].sort() : []), [bank]);
-  /** Scene + inserted returns (no weather): what the projection views and point counts look at. */
+  /** Boxes that throw tyre spray: the scene's ground truth plus every cuboid in this frame. */
+  const sprayBoxes = useMemo(
+    () => [
+      ...(manifest?.gt_boxes ?? []),
+      ...annotations.map((b) => (b.track_id && trackSpeeds[b.track_id] !== undefined ? { ...b, speed: trackSpeeds[b.track_id] } : b)),
+    ],
+    [manifest, annotations, trackSpeeds],
+  );
+  /**
+   * The simulated frame (scene + inserted returns re-sampled at their range, occlusion, rain, spray), exactly
+   * what the 3D view shows: the Top / Side / Front views and the per-cuboid point counts look at this.
+   */
   const viewBuffer = useMemo(() => {
-    if (!pointsBuffer || !insertedBoxes.length) return pointsBuffer;
-    const extra = insertedBoxes.map((b) => bankPointsWorld(b));
-    const out = new Float32Array(pointsBuffer.length + extra.reduce((n, e) => n + e.length, 0));
-    out.set(pointsBuffer);
-    let o = pointsBuffer.length;
-    extra.forEach((e) => {
-      out.set(e, o);
-      o += e.length;
-    });
-    return out;
-  }, [pointsBuffer, insertedBoxes]);
+    if (!pointsBuffer) return null;
+    return buildCloud({ buf: pointsBuffer, colorMode: 'height', weather, inserted: insertedBoxes, sprayBoxes, emitRaw: true }).raw ?? pointsBuffer;
+  }, [pointsBuffer, insertedBoxes, sprayBoxes, weather]);
   const selected = annotations.find((b) => b.id === selectedId) ?? null;
   const classLabel = (c: string) => (lang === 'vi' ? (CLASS_LABEL_VI[c] ?? c) : c);
 
@@ -255,6 +300,8 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
       if (locked.has(next.id)) return;
       // an edited auto proposal is now the annotator's: re-running auto-label must not replace it
       if (next.source === 'auto_label') next = { ...next, source: 'auto_edit' };
+      // a moved / turned real object keeps its scan only while that scan still fits the new view (objectBank.retemplate)
+      if (final && next.bank_id && !next.track_id && bank) next = retemplate(bank, next);
       if (!dragBaseRef.current) dragBaseRef.current = annotations;
       const list = annotations.map((b) => (b.id === next.id ? next : b));
       onChange(list);
@@ -265,7 +312,7 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
         forceHistory((v) => v + 1);
       }
     },
-    [annotations, locked, onChange],
+    [annotations, bank, locked, onChange],
   );
 
   const undo = useCallback(() => {
@@ -413,14 +460,20 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
    * Place the first candidate (from `start`) that passes the physical checks. `replaceId` swaps an
    * existing inserted box (B key) instead of adding one.
    */
-  const tryInsert = (id: string, az: number, list: Candidate[], start: number, replaceId: string | null) => {
+  const tryInsert = (id: string, az: number, list: Candidate[], start: number, replaceId: string | null, asTrack = false) => {
     if (!pointsBuffer || !ground) return;
     const others = annotations.filter((a) => a.id !== replaceId);
     const reasons = { ground: 0, occupied: 0, no_road: 0, collision: 0 };
     for (let k = 0; k < list.length; k++) {
       const idx = (start + k) % list.length;
       const c = list[idx];
-      const box = placeCandidate(c, id, az, ground.at);
+      const placed = placeCandidate(c, id, az, ground.at);
+      const prev = replaceId ? annotations.find((a) => a.id === replaceId) : undefined;
+      const box: Box3D = prev?.track_id
+        ? { ...placed, track_id: prev.track_id, keyframe: true }
+        : asTrack
+        ? { ...placed, track_id: id, keyframe: true }
+        : placed;
       if (overlapsEgo(box, 0) || others.some((a) => bevOverlap(a, box, 0.25))) {
         reasons.collision++;
         continue;
@@ -431,13 +484,14 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
         continue;
       }
       commit(replaceId ? annotations.map((a) => (a.id === replaceId ? box : a)) : [...annotations, box]);
+      if (asTrack && !replaceId) spanNewTrack(id);
       setSelectedId(id);
       insCycle.current = { boxId: id, az, list, idx };
       const got = yawToHeading(box.yaw);
       setStatus(
         t(
-          `Inserted a real ${box.class}${c.o.owner === 'me' ? ' (your object)' : ''}: ${c.o.num_points} pts scanned at ${c.o.orig_range.toFixed(1)} m, heading ${got}° (asked ${insHeading}°, off by ${Math.round(c.headingErr)}°)${c.mirror ? ', mirrored' : ''} · candidate ${idx + 1}/${list.length} · B: next`,
-          `Đã chèn ${classLabel(box.class)} thật${c.o.owner === 'me' ? ' (object của bạn)' : ''}: ${c.o.num_points} điểm, quét ở ${c.o.orig_range.toFixed(1)} m, hướng ${got}° (yêu cầu ${insHeading}°, lệch ${Math.round(c.headingErr)}°)${c.mirror ? ', lật gương' : ''} · ứng viên ${idx + 1}/${list.length} · B: vật kế tiếp`,
+          `Inserted a ${c.o.composite ? 'composite' : 'real'} ${box.class}${c.o.owner === 'me' ? ' (your object)' : ''}: ${c.o.num_points} pts scanned at ${c.o.orig_range} m${c.range !== c.o.orig_range ? `, re-sampled to ${c.range} m` : ''}, heading ${got}° (asked ${insHeading}°, off by ${Math.round(c.headingErr)}°)${c.mirror ? ', mirrored' : ''} · candidate ${idx + 1}/${list.length} · B: next`,
+          `Đã chèn ${classLabel(box.class)} ${c.o.composite ? 'ghép' : 'thật'}${c.o.owner === 'me' ? ' (object của bạn)' : ''}: ${c.o.num_points} điểm, quét ở ${c.o.orig_range} m${c.range !== c.o.orig_range ? `, lấy mẫu lại theo tia ở ${c.range} m` : ''}, hướng ${got}° (yêu cầu ${insHeading}°, lệch ${Math.round(c.headingErr)}°)${c.mirror ? ', lật gương' : ''} · ứng viên ${idx + 1}/${list.length} · B: vật kế tiếp`,
         ),
       );
       return;
@@ -479,13 +533,14 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
         if (!list.length) {
           setStatus(
             t(
-              `The bank has no real ${activeClass} scanned at ${insRange} ± ${RANGE_TOL} m — pick another distance`,
-              `Kho không có ${classLabel(activeClass)} thật quét ở ${insRange} ± ${RANGE_TOL} m — chọn khoảng cách khác`,
+              `The bank has no ${activeClass} scanned between ${Math.max(0, insRange / 2 - RANGE_TOL)} and ${insRange + RANGE_TOL} m (a scan can be moved out, never in) — pick another distance`,
+              `Kho không có ${classLabel(activeClass)} quét trong khoảng ${Math.max(0, insRange / 2 - RANGE_TOL)}–${insRange + RANGE_TOL} m (vật chỉ dời ra xa được, không kéo lại gần) — chọn khoảng cách khác`,
             ),
           );
           return;
         }
-        tryInsert(nextId(), az, list, 0, null);
+        const asTrack = drawMode === 'track';
+        tryInsert(asTrack ? newTrackId() : nextId(), az, list, 0, null, asTrack);
         return;
       }
       const isTrack = drawMode === 'track';
@@ -497,12 +552,13 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
       }
       const created: Box3D = { ...r.box, source: r.fitted ? 'auto_fit' : 'manual' };
       commit([...annotations, isTrack ? { ...created, track_id: id, keyframe: true } : created]);
+      if (isTrack) spanNewTrack(id);
       setSelectedId(id);
       setStatus(
         isTrack
           ? t(
-              `New ${activeClass} track ${id} — copied to the following frames; edit it on a later frame to add a keyframe`,
-              `Đã tạo track ${classLabel(activeClass)} ${id} — đã chép sang các frame sau; sửa ở frame sau để thêm keyframe`,
+              `New ${activeClass} track ${id} on frames ${newTrackSpan().a}–${newTrackSpan().b}; edit it on another frame to add a keyframe`,
+              `Đã tạo track ${classLabel(activeClass)} ${id} ở frame ${newTrackSpan().a}–${newTrackSpan().b}; sửa ở frame khác để thêm keyframe`,
             )
           : r.fitted
           ? t(`New ${activeClass} fitted to ${r.points} points`, `Đã tạo ${classLabel(activeClass)} khớp với ${r.points} điểm`)
@@ -510,7 +566,7 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
       );
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [activeClass, annotations, bank, commit, drawMode, ground, insHeading, insRange, newTrackId, nextId, pointsBuffer, t, tool],
+    [activeClass, annotations, bank, commit, drawMode, ground, insHeading, insRange, newTrackId, nextId, pointsBuffer, t, tool, trackFrom, trackTo, frameIndex, frameCount, onSetTrackRange],
   );
 
   const exportJson = useCallback(() => {
@@ -540,6 +596,7 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
           keyframe: b.track_id ? !!b.keyframe : null,
           outside: !!b.outside,
           occluded: !!b.occluded,
+          attributes: attributeValues(labelSpecs.find((x) => x.name === b.class), b.attributes),
         };
       }),
     };
@@ -714,68 +771,92 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
     ),
   };
 
-  const toolBtn = (active: boolean) =>
-    `px-2 py-1 rounded-sm text-[11px] font-mono-tech flex items-center gap-1.5 border cursor-pointer ${
-      active ? 'bg-acc/15 border-acc text-acc' : 'bg-[#121619] border-[#343a3f] text-[#a2a9b0] hover:text-white'
+  // CVAT-style left tool rail: large icon buttons, names and shortcuts in the tooltip.
+  const railBtn = (active = false) =>
+    `w-10 h-10 rounded-md flex items-center justify-center border cursor-pointer transition-colors disabled:opacity-35 disabled:cursor-not-allowed focus-visible:outline focus-visible:outline-2 focus-visible:outline-acc ${
+      active ? 'bg-acc/20 border-acc text-acc' : 'bg-transparent border-transparent text-st-muted hover:text-st-text hover:bg-st-control'
     }`;
   const actBtn =
-    'px-2 py-1 rounded-sm text-[11px] font-mono-tech flex items-center gap-1.5 border border-[#343a3f] bg-[#121619] text-slate-200 hover:bg-[#1a2228] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer';
+    'h-8 px-2.5 rounded-md text-xs flex items-center gap-1.5 border border-st-border bg-st-control text-st-text hover:bg-st-hover disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer';
+  const railSep = <span className="w-7 h-px bg-st-border my-1" />;
+  const ctlBtn =
+    'h-8 px-3 rounded-md text-[13px] flex items-center gap-2 border border-st-border bg-st-control text-st-text hover:bg-st-hover disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer';
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 bg-[#121619]">
-      {/* Toolbar */}
-      <div className="shrink-0 px-2 py-1.5 border-b border-[#343a3f] flex flex-wrap items-center gap-1.5">
-        <button className={toolBtn(tool === 'select')} onClick={() => setTool('select')} title="V">
-          <MousePointer2 className="w-3.5 h-3.5" /> {t('Select', 'Chọn')}
-        </button>
-        <button className={toolBtn(tool === 'draw')} onClick={() => setTool('draw')} title="N">
-          <BoxSelect className="w-3.5 h-3.5" /> {t('Draw cuboid', 'Vẽ cuboid')}
-        </button>
-        <button
-          className={toolBtn(tool === 'insert')}
-          onClick={() => setTool('insert')}
-          disabled={!bank}
-          title={t(
-            `Insert a real object from the bank (${bank?.objects.length ?? 0} scanned objects) — I`,
-            `Chèn vật thật từ kho (${bank?.objects.length ?? 0} vật quét thật) — I`,
-          )}
-        >
-          <PackagePlus className="w-3.5 h-3.5" /> {t('Insert real object', 'Chèn vật thật')}
-        </button>
-        <div className="flex items-center rounded-sm border border-[#343a3f] overflow-hidden" title="T">
+    <div className="flex-1 flex flex-col min-h-0 bg-st-panel">
+      {/* Context bar: only what the current tool needs */}
+      <div className="h-12 shrink-0 px-3 border-b border-st-border flex items-center gap-3">
+        <div className="flex items-center rounded-md border border-st-border overflow-hidden" title="T">
           {(
             [
               ['shape', 'Shape', t('Cuboid on this frame only', 'Cuboid chỉ ở frame này')],
-              ['track', 'Track', t('Cuboid that follows the object over the next frames', 'Cuboid theo object qua các frame sau')],
+              ['track', 'Track', t('Cuboid that follows the object over several frames', 'Cuboid theo object qua nhiều frame')],
             ] as const
           ).map(([id, label, tip]) => (
             <button
               key={id}
               onClick={() => {
                 setDrawMode(id);
-                setTool('draw');
+                if (tool === 'select') setTool('draw');
               }}
               title={`${tip} (T)`}
-              className={`px-2 py-1 text-[11px] font-mono-tech cursor-pointer ${
-                drawMode === id ? 'bg-acc/15 text-acc' : 'bg-[#121619] text-[#a2a9b0] hover:text-white'
+              className={`h-8 px-4 text-[13px] cursor-pointer ${
+                drawMode === id ? 'bg-acc/20 text-acc font-semibold' : 'bg-st-control text-st-muted hover:text-st-text'
               }`}
             >
               {label}
             </button>
           ))}
         </div>
-        <span className="h-5 w-px bg-[#343a3f] mx-0.5" />
-        <button className={actBtn} onClick={runAutoLabel} disabled={!pointsBuffer}>
-          <Sparkles className="w-3.5 h-3.5 text-ok" /> {t('Auto-label scene', 'Auto-label cả scene')}
-        </button>
+        {drawMode === 'track' && frameCount > 1 && (
+          <label
+            className="flex items-center gap-2 text-[13px] text-st-muted"
+            title={t(
+              'Frames the next track runs over (draw or insert in Track mode). It always includes the frame you are on.',
+              'Các frame mà track tiếp theo chạy qua (vẽ hoặc chèn ở chế độ Track). Luôn gồm frame đang mở.',
+            )}
+          >
+            {t('Frames', 'Frame')}
+            <input
+              type="number"
+              min={1}
+              max={frameCount}
+              value={newTrackSpan().a}
+              onChange={(e) => setTrackFrom(Math.max(1, Math.min(frameCount, Math.round(Number(e.target.value)) || 1)))}
+              className="w-14 h-8 bg-st-sunken border border-st-border rounded-md text-st-text px-2"
+              aria-label={t('Track start frame', 'Frame bắt đầu của track')}
+            />
+            –
+            <input
+              type="number"
+              min={1}
+              max={frameCount}
+              value={newTrackSpan().b}
+              onChange={(e) => setTrackTo(Math.max(1, Math.min(frameCount, Math.round(Number(e.target.value)) || 1)))}
+              className="w-14 h-8 bg-st-sunken border border-st-border rounded-md text-st-text px-2"
+              aria-label={t('Track end frame', 'Frame kết thúc của track')}
+            />
+          </label>
+        )}
+        {!!manifest?.gt_boxes.length && (
+          <button className={ctlBtn} onClick={() => importBoxes('gt')} title={t('Load the ground-truth boxes', 'Nạp box ground-truth')}>
+            <Import className="w-4 h-4" /> GT
+          </button>
+        )}
+        {!!manifest?.pred_e5.length && (
+          <button className={ctlBtn} onClick={() => importBoxes('e5')}>
+            <Import className="w-4 h-4" /> E5_v2
+          </button>
+        )}
+        <div className="flex-1" />
         <label
-          className="flex items-center gap-1.5 px-2 py-1 rounded-sm border border-[#343a3f] bg-[#121619] text-[11px] font-mono-tech text-[#a2a9b0]"
+          className="flex items-center gap-2 text-[13px] text-st-muted whitespace-nowrap shrink-0"
           title={t(
-            'Minimum auto-label score (class-size likelihood × point evidence). Higher = fewer, surer boxes; re-run Auto-label to apply.',
-            'Score tối thiểu của auto-label (độ khớp kích thước class × số điểm). Cao hơn = ít box hơn nhưng chắc hơn; bấm Auto-label lại để áp dụng.',
+            'Minimum auto-label score. Higher = fewer, surer boxes; re-run Auto-label to apply.',
+            'Score tối thiểu của auto-label. Cao hơn = ít box hơn nhưng chắc hơn; bấm Auto-label lại để áp dụng.',
           )}
         >
-          {t('Score ≥', 'Score ≥')}
+          {t('Auto-label ≥', 'Auto-label ≥')}
           <input
             type="range"
             min={0}
@@ -783,50 +864,64 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
             step={0.05}
             value={autoThreshold}
             onChange={(e) => onAutoThreshold(Number(e.target.value))}
-            className="w-24 accent-ok"
+            className="w-24"
           />
-          <span className="text-white w-8 text-right">{autoThreshold.toFixed(2)}</span>
+          <span className="text-st-text w-9 tabular-nums">{autoThreshold.toFixed(2)}</span>
         </label>
-        <button className={actBtn} onClick={autoFitSelected} disabled={!selected} title="A">
-          <Wand2 className="w-3.5 h-3.5 text-acc" /> {t('Auto-fit', 'Auto-fit')}
-        </button>
-        {!!manifest?.gt_boxes.length && (
-          <button className={actBtn} onClick={() => importBoxes('gt')}>
-            <Import className="w-3.5 h-3.5" /> GT
-          </button>
-        )}
-        {!!manifest?.pred_e5.length && (
-          <button className={actBtn} onClick={() => importBoxes('e5')}>
-            <Import className="w-3.5 h-3.5" /> E5_v2
-          </button>
-        )}
-        <span className="h-5 w-px bg-[#343a3f] mx-0.5" />
-        <button className={actBtn} onClick={undo} disabled={!undoRef.current.length} title="Ctrl+Z">
-          <Undo2 className="w-3.5 h-3.5" />
-        </button>
-        <button className={actBtn} onClick={redo} disabled={!redoRef.current.length} title="Ctrl+Y">
-          <Redo2 className="w-3.5 h-3.5" />
-        </button>
-        <button className={actBtn} onClick={clearAll} disabled={!annotations.length}>
-          <Eraser className="w-3.5 h-3.5 text-red-400" />
-        </button>
-        <button className={actBtn} onClick={() => setShowKeys((v) => !v)}>
-          <Keyboard className="w-3.5 h-3.5" />
-        </button>
-        <div className="flex-1" />
         <button
           onClick={exportJson}
           disabled={!annotations.length}
-          className="px-2.5 py-1 rounded-sm bg-acc-fill hover:bg-acc-fill-hi text-white font-semibold text-[11px] flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
+          title={EXPORT_FORMATS.find((x) => x.id === exportFormat)?.label}
+          className="h-8 px-4 rounded-md bg-acc-fill hover:bg-acc-fill-hi text-white font-semibold text-[13px] flex items-center gap-2 disabled:opacity-40 cursor-pointer"
         >
-          <Download className="w-3.5 h-3.5" /> {t('Export cuboids', 'Xuất cuboid')} ({annotations.length}) · {EXPORT_FORMATS.find((x) => x.id === exportFormat)?.label}
+          <Download className="w-4 h-4" /> {t('Export', 'Xuất')} ({annotations.length})
         </button>
       </div>
 
       <div className="flex-1 flex min-h-0">
+        {/* Tool rail */}
+        <nav className="w-14 shrink-0 border-r border-st-border flex flex-col items-center gap-1 py-2" aria-label={t('Tools', 'Công cụ')}>
+          <button className={railBtn(tool === 'select')} onClick={() => setTool('select')} title={t('Select (V)', 'Chọn (V)')} aria-label={t('Select', 'Chọn')}>
+            <MousePointer2 className="w-5 h-5" />
+          </button>
+          <button className={railBtn(tool === 'draw')} onClick={() => setTool('draw')} title={t('Draw cuboid (N)', 'Vẽ cuboid (N)')} aria-label={t('Draw cuboid', 'Vẽ cuboid')}>
+            <BoxSelect className="w-5 h-5" />
+          </button>
+          <button
+            className={railBtn(tool === 'insert')}
+            onClick={() => setTool('insert')}
+            disabled={!bank}
+            title={t(`Insert a real object (I), ${bank?.objects.length ?? 0} in the bank`, `Chèn vật thật (I), ${bank?.objects.length ?? 0} vật trong kho`)}
+            aria-label={t('Insert real object', 'Chèn vật thật')}
+          >
+            <PackagePlus className="w-5 h-5" />
+          </button>
+          {railSep}
+          <button className={railBtn()} onClick={runAutoLabel} disabled={!pointsBuffer} title={t('Auto-label this scene', 'Auto-label cả scene')} aria-label="Auto-label">
+            <Sparkles className="w-5 h-5" />
+          </button>
+          <button className={railBtn()} onClick={autoFitSelected} disabled={!selected} title={t('Auto-fit the selected box (A)', 'Auto-fit box đang chọn (A)')} aria-label="Auto-fit">
+            <Wand2 className="w-5 h-5" />
+          </button>
+          {railSep}
+          <button className={railBtn()} onClick={undo} disabled={!undoRef.current.length} title={t('Undo (Ctrl+Z)', 'Hoàn tác (Ctrl+Z)')} aria-label={t('Undo', 'Hoàn tác')}>
+            <Undo2 className="w-5 h-5" />
+          </button>
+          <button className={railBtn()} onClick={redo} disabled={!redoRef.current.length} title={t('Redo (Ctrl+Y)', 'Làm lại (Ctrl+Y)')} aria-label={t('Redo', 'Làm lại')}>
+            <Redo2 className="w-5 h-5" />
+          </button>
+          <div className="flex-1" />
+          <button className={railBtn(showKeys)} onClick={() => setShowKeys((v) => !v)} title={t('Keyboard shortcuts', 'Phím tắt')} aria-label={t('Keyboard shortcuts', 'Phím tắt')}>
+            <Keyboard className="w-5 h-5" />
+          </button>
+          <button className={railBtn()} onClick={clearAll} disabled={!annotations.length} title={t('Delete all cuboids on this frame', 'Xoá mọi cuboid ở frame này')} aria-label={t('Delete all', 'Xoá tất cả')}>
+            <Eraser className="w-5 h-5 text-red-400" />
+          </button>
+        </nav>
+
         {/* Viewport + projections */}
         <div ref={columnRef} className="flex-1 flex flex-col min-w-0">
-          <div className="flex-1 relative z-10 min-h-0 bg-black">
+          <div className="flex-1 relative z-10 min-h-0 bg-black st-dark">
             <LidarViewport
               showEgoPoints
               pointsBuffer={pointsBuffer}
@@ -834,6 +929,7 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
               predE0={[]}
               predE5={[]}
               extraBoxes={insertedBoxes}
+              sprayBoxes={sprayBoxes}
               rangeRing={tool === 'insert' ? insRange : null}
               colorMode={colorMode}
               detectorView="annotate"
@@ -848,18 +944,19 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
               cursor={tool === 'select' ? 'grab' : 'crosshair'}
             />
             {tool === 'insert' && bank && (
-              <div className="absolute top-2 left-2 z-10 w-[300px] bg-[#21272a]/95 backdrop-blur-md border border-[#343a3f] rounded-sm p-2.5 text-[11px] text-slate-200 space-y-2">
+              <div className="absolute top-2 left-2 z-10 w-[300px] bg-st-control/95 backdrop-blur-md border border-st-border rounded-sm p-2.5 text-[11px] text-st-text space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold">{t('Insert a real object', 'Chèn vật thật')}</span>
-                  <span className="text-[#a2a9b0]">{t(`${bank.objects.length} in bank`, `kho ${bank.objects.length} vật`)}</span>
+                  <span className="text-st-muted">{t(`${bank.objects.length} in bank`, `kho ${bank.objects.length} vật`)}</span>
                 </div>
-                <div className="flex gap-1">
+                <div className="grid grid-cols-3 gap-1">
                   {bankClasses.map((c) => (
                     <button
                       key={c}
                       onClick={() => setActiveClass(c)}
-                      className={`flex-1 py-1 rounded-sm border cursor-pointer ${
-                        activeClass === c ? 'bg-acc/15 border-acc text-acc' : 'bg-[#121619] border-[#343a3f] text-[#a2a9b0] hover:text-white'
+                      title={c === 'cargo_motorbike' || c === 'cargo_tricycle' ? t('Composite: a real scanned motorbike + a ray-cast cargo volume', 'Ghép: xe máy quét thật + khối hàng dựng bằng tia laser') : undefined}
+                      className={`py-1 rounded-sm border cursor-pointer truncate ${
+                        activeClass === c ? 'bg-acc/15 border-acc text-acc' : 'bg-st-panel border-st-border text-st-muted hover:text-st-text'
                       }`}
                     >
                       {classLabel(c)}
@@ -899,7 +996,7 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
                         max={180}
                         value={insHeading}
                         onChange={(e) => setInsHeading(Math.max(-180, Math.min(180, Number(e.target.value) || 0)))}
-                        className="w-14 px-1 py-0.5 rounded-sm bg-[#121619] border border-[#343a3f] text-right"
+                        className="w-14 px-1 py-0.5 rounded-sm bg-st-panel border border-st-border text-right"
                       />
                       °
                     </span>
@@ -917,7 +1014,7 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
                         key={deg}
                         onClick={() => setInsHeading(deg)}
                         className={`py-1 rounded-sm border cursor-pointer ${
-                          insHeading === deg ? 'bg-acc/15 border-acc text-acc' : 'bg-[#121619] border-[#343a3f] text-[#a2a9b0] hover:text-white'
+                          insHeading === deg ? 'bg-acc/15 border-acc text-acc' : 'bg-st-panel border-st-border text-st-muted hover:text-st-text'
                         }`}
                       >
                         {label}
@@ -925,7 +1022,7 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
                     ))}
                   </div>
                 </div>
-                <p className="text-[#a2a9b0] leading-snug">
+                <p className="text-st-muted leading-snug">
                   {t(
                     'Double-click the road in the direction you want. The bank object scanned at this distance and view angle is rotated about the sensor onto the ring: no point is moved off its laser beam. B swaps for the next candidate.',
                     'Double-click lên mặt đường theo hướng muốn đặt. Vật trong kho được quét ở đúng khoảng cách và góc nhìn này sẽ được xoay quanh cảm biến tới vòng tròn: không điểm nào rời khỏi tia laser của nó. B: ứng viên kế tiếp.',
@@ -933,7 +1030,7 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
                 </p>
               </div>
             )}
-            <div className={`absolute top-2 left-2 z-10 bg-[#21272a]/92 backdrop-blur-md border border-[#343a3f] rounded-sm px-2.5 py-1.5 text-[11px] font-mono-tech text-slate-200 pointer-events-none max-w-md ${tool === 'insert' ? 'hidden' : ''}`}>
+            <div className={`absolute top-2 left-2 z-10 bg-st-control/92 backdrop-blur-md border border-st-border rounded-sm px-2.5 py-1.5 text-[11px] font-mono-tech text-st-text pointer-events-none max-w-md ${tool === 'draw' ? '' : 'hidden'}`}>
               {tool === 'insert'
                 ? ''
                 : tool === 'draw'
@@ -949,7 +1046,7 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
               </div>
             )}
             {showKeys && (
-              <div className="absolute top-12 left-2 z-30 bg-[#121619]/95 border border-[#343a3f] rounded-sm p-3 text-[11px] font-mono-tech text-slate-300 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+              <div className="absolute top-12 left-2 z-30 bg-st-panel/95 border border-st-border rounded-sm p-3 text-[11px] font-mono-tech text-st-text2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
                 {[
                   ['N / V', t('Draw / Select tool', 'Công cụ vẽ / chọn')],
                   ['I', t('Insert a real object', 'Chèn vật thật')],
@@ -982,7 +1079,7 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
               </div>
             )}
             {maxView && (
-              <div className="absolute inset-0 z-20 p-1 bg-[#121619]">
+              <div className="absolute inset-0 z-20 p-1 bg-st-panel">
                 <ProjectionView
                   axis={maxView}
                   title={projViews.find(([a]) => a === maxView)![1]}
@@ -1002,10 +1099,10 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
           <div
             onPointerDown={startStripResize}
             onDoubleClick={() => setStripH(STRIP_DEFAULT_H)}
-            className="h-1.5 shrink-0 bg-[#121619] border-t border-[#343a3f] cursor-row-resize hover:bg-acc/40 transition-colors"
+            className="h-1.5 shrink-0 bg-st-panel border-t border-st-border cursor-row-resize hover:bg-acc/40 transition-colors"
             title={t('Drag to resize · double-click to reset', 'Kéo để đổi chiều cao · double-click để về mặc định')}
           />
-          <div className="shrink-0 isolate flex gap-1 p-1 bg-[#121619]" style={{ height: stripH }}>
+          <div className="shrink-0 isolate flex gap-1 p-1 bg-st-panel" style={{ height: stripH }}>
             {projViews.map(([axis, title]) =>
               maxView === axis ? (
                 <div
@@ -1034,8 +1131,8 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
         </div>
 
         {/* Right objects / attributes panel */}
-        <aside className="w-72 shrink-0 border-l border-[#343a3f] flex flex-col min-h-0">
-          <div className="h-8 shrink-0 border-b border-[#343a3f] grid grid-cols-3 text-[11px] font-mono-tech">
+        <aside className="w-80 shrink-0 border-l border-st-border flex flex-col min-h-0">
+          <div className="h-11 shrink-0 border-b border-st-border grid grid-cols-3 text-[13px]">
             {(
               [
                 ['objects', `${t('Objects', 'Object')} (${annotations.length})`],
@@ -1047,7 +1144,7 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
                 key={id}
                 onClick={() => setPanelTab(id)}
                 className={`flex items-center justify-center border-b-2 cursor-pointer ${
-                  panelTab === id ? 'border-acc text-white bg-[#171c20]' : 'border-transparent text-[#a2a9b0] hover:text-white'
+                  panelTab === id ? 'border-acc text-st-text bg-st-sunken' : 'border-transparent text-st-muted hover:text-st-text'
                 }`}
               >
                 {label}
@@ -1058,12 +1155,12 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
           {panelTab === 'bank' && (
             <div className="flex-1 min-h-0 overflow-y-auto text-[11px]">
               {/* Default bank: the 1500 real nuScenes objects, read-only */}
-              <div className="px-2.5 py-2 border-b border-[#343a3f] space-y-1.5">
+              <div className="px-2.5 py-2 border-b border-st-border space-y-1.5">
                 <div className="flex items-center justify-between font-mono-tech">
-                  <span className="text-slate-200 flex items-center gap-1.5">
-                    <Lock className="w-3 h-3 text-[#697077]" /> {t('Default bank', 'Bank mặc định')} ({bank ? bank.objects.filter((o) => o.owner === 'system').length : '…'})
+                  <span className="text-st-text flex items-center gap-1.5">
+                    <Lock className="w-3 h-3 text-st-faint" /> {t('Default bank', 'Bank mặc định')} ({bank ? bank.objects.filter((o) => o.owner === 'system').length : '…'})
                   </span>
-                  <span className="text-[#697077]">{t('read-only', 'không xoá được')}</span>
+                  <span className="text-st-faint">{t('read-only', 'không xoá được')}</span>
                 </div>
                 {bank && (
                   <div className="flex flex-wrap gap-1">
@@ -1072,7 +1169,7 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
                         .filter((o) => o.owner === 'system')
                         .reduce<Record<string, number>>((m, o) => ((m[o.class] = (m[o.class] ?? 0) + 1), m), {}),
                     ).map(([c, n]) => (
-                      <span key={c} className="px-1.5 py-0.5 rounded-xs bg-[#171c20] border border-[#343a3f] font-mono-tech text-[#a2a9b0] flex items-center gap-1">
+                      <span key={c} className="px-1.5 py-0.5 rounded-xs bg-st-sunken border border-st-border font-mono-tech text-st-muted flex items-center gap-1">
                         <span className="w-2 h-2 rounded-xs" style={{ background: classColor(c) }} />
                         {classLabel(c)} {n}
                       </span>
@@ -1082,12 +1179,12 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
               </div>
 
               {/* The user's custom objects */}
-              <div className="px-2.5 py-2 border-b border-[#343a3f] space-y-1.5">
+              <div className="px-2.5 py-2 border-b border-st-border space-y-1.5">
                 <div className="flex items-center justify-between font-mono-tech">
-                  <span className="text-slate-200">
+                  <span className="text-st-text">
                     {t('Your objects', 'Object của bạn')} ({myObjects?.length ?? '…'})
                   </span>
-                  <button className="text-[#a2a9b0] hover:text-white cursor-pointer disabled:opacity-40" onClick={refreshMyObjects} disabled={bankBusy}>
+                  <button className="text-st-muted hover:text-st-text cursor-pointer disabled:opacity-40" onClick={refreshMyObjects} disabled={bankBusy}>
                     {bankBusy ? t('Loading…', 'Đang tải…') : t('Refresh', 'Tải lại')}
                   </button>
                 </div>
@@ -1105,7 +1202,7 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
                 </button>
               </div>
               {myObjects?.length === 0 && (
-                <div className="p-3 text-[#697077] leading-relaxed">
+                <div className="p-3 text-st-faint leading-relaxed">
                   {t(
                     'No custom objects yet. Select a labelled cuboid and add it: its points are stored privately in your bank.',
                     'Chưa có object custom. Chọn một cuboid đã gán rồi bấm thêm: điểm trong cuboid được lưu riêng trong bank của bạn.',
@@ -1113,18 +1210,18 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
                 </div>
               )}
               {myObjects?.map((o) => (
-                <div key={o.id} className="px-2.5 py-1.5 border-b border-[#343a3f]/60 flex items-center gap-2 font-mono-tech">
+                <div key={o.id} className="px-2.5 py-1.5 border-b border-st-border/60 flex items-center gap-2 font-mono-tech">
                   <span className="w-2 h-2 rounded-xs shrink-0" style={{ background: classColor(o.class_name) }} />
                   <div className="flex-1 min-w-0">
-                    <div className="text-slate-200 truncate" title={o.name}>
+                    <div className="text-st-text truncate" title={o.name}>
                       {o.name}
                     </div>
-                    <div className="text-[#697077] truncate">
+                    <div className="text-st-faint truncate">
                       {classLabel(o.class_name)} · {o.point_count} pts · {o.length.toFixed(1)}×{o.width.toFixed(1)}×{o.height.toFixed(1)} m
                     </div>
                   </div>
                   <button
-                    className="text-[#697077] hover:text-red-400 cursor-pointer"
+                    className="text-st-faint hover:text-red-400 cursor-pointer"
                     onClick={() => deleteCustomObject(o)}
                     title={t('Delete from your bank', 'Xoá khỏi bank của bạn')}
                   >
@@ -1137,7 +1234,7 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
 
           {panelTab === 'labels' && (
             <div className="flex-1 min-h-0 overflow-y-auto">
-              <div className="px-2.5 py-2 text-[11px] text-[#697077] leading-relaxed">
+              <div className="px-4 py-3 text-xs text-st-faint leading-relaxed">
                 {t(
                   `Pick the label for new cuboids. With a cuboid selected, it also changes that cuboid. Keys 1–${Math.min(9, labelClasses.length)}. Edit the list in Dataset > Label classes.`,
                   `Chọn label cho cuboid mới. Nếu đang chọn một cuboid thì label của cuboid đó cũng đổi theo. Phím 1–${Math.min(9, labelClasses.length)}. Sửa danh sách ở Dataset > Loại label.`,
@@ -1150,18 +1247,15 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
                   <button
                     key={c}
                     onClick={() => setClass(c)}
-                    className={`w-full px-2.5 py-2 border-b border-[#343a3f]/60 flex items-center gap-2 text-left text-[11px] font-mono-tech cursor-pointer ${
-                      active ? 'bg-[#21272a] text-white' : 'text-[#a2a9b0] hover:bg-[#171c20] hover:text-white'
+                    className={`relative w-full h-12 pl-5 pr-3 border-b border-st-border/60 flex items-center gap-3 text-left cursor-pointer ${
+                      active ? 'bg-st-control text-st-text' : 'text-st-text2 hover:bg-st-sunken hover:text-st-text'
                     }`}
                   >
-                    <span
-                      className="w-3 h-3 rounded-xs shrink-0 border"
-                      style={{ background: classColor(c), borderColor: active ? '#ffffff' : 'transparent' }}
-                    />
-                    <span className="flex-1 truncate">{classLabel(c)}</span>
-                    <span className="text-[11px] text-[#a2a9b0]">{count} ▣</span>
+                    <span className="absolute left-0 top-0 bottom-0 w-1.5" style={{ background: classColor(c) }} />
+                    <span className={`flex-1 truncate uppercase text-[14px] tracking-wide ${active ? 'font-semibold' : 'font-medium'}`}>{classLabel(c)}</span>
+                    <span className="text-[13px] text-st-muted tabular-nums">{count}</span>
                     {i < 9 && (
-                      <span className="text-[11px] px-1 rounded-xs bg-black/40 border border-[#343a3f] text-[#697077]">{i + 1}</span>
+                      <span className="w-6 h-6 flex items-center justify-center text-xs rounded-sm bg-st-control border border-st-border text-st-muted">{i + 1}</span>
                     )}
                   </button>
                 );
@@ -1172,14 +1266,14 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
           {panelTab === 'objects' && (
           <div className="flex-1 min-h-0 overflow-y-auto">
             {annotations.length === 0 && (
-              <div className="p-3 text-[11px] text-[#697077] leading-relaxed">
+              <div className="p-4 text-[13px] text-st-faint leading-relaxed">
                 {t(
                   'No cuboids yet. Use Draw cuboid (N), Auto-label scene, or import GT / E5_v2 as pre-annotations.',
                   'Chưa có cuboid. Dùng Vẽ cuboid (N), Auto-label cả scene, hoặc nhập GT / E5_v2 làm pre-annotation.',
                 )}
               </div>
             )}
-            {annotations.map((b) => {
+            {annotations.map((b, idx) => {
               const isSel = b.id === selectedId;
               const isHidden = hidden.has(b.id);
               const isLocked = locked.has(b.id);
@@ -1196,44 +1290,36 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
                 <div
                   key={b.id}
                   onClick={() => setSelectedId(b.id)}
-                  className={`px-2.5 py-1.5 border-b border-[#343a3f]/60 flex items-center gap-2 cursor-pointer text-[11px] font-mono-tech ${
-                    isSel ? 'bg-[#21272a] text-white' : 'text-[#a2a9b0] hover:bg-[#171c20]'
-                  }`}
+                  title={`${b.id} · ${SOURCE_TAG[b.source ?? 'manual'] ?? 'MAN'}${b.source === 'auto_label' && b.score != null ? ` ${b.score.toFixed(2)}` : ''}`}
+                  className={`relative h-14 pl-5 pr-3 border-b border-st-border/60 flex items-center gap-2.5 cursor-pointer text-xs ${
+                    isSel ? 'bg-st-control text-st-text shadow-[inset_0_0_0_1px_var(--color-acc)]' : 'text-st-muted hover:bg-st-sunken'
+                  } ${isHidden ? 'opacity-50' : ''}`}
                 >
-                  <span className="w-2 h-2 rounded-xs shrink-0" style={{ background: classColor(b.class) }} />
-                  <span className="truncate flex-1">
-                    {b.id} · {classLabel(b.class)}
-                  </span>
-                  <span className="text-[11px] px-1 rounded-xs bg-black/40 border border-[#343a3f]">
-                    {SOURCE_TAG[b.source ?? 'manual'] ?? 'MAN'}
-                    {b.source === 'auto_label' && b.score != null ? ` ${b.score.toFixed(2)}` : ''}
-                  </span>
-                  {b.track_id && (
-                    <span
-                      className={`text-[11px] px-1 rounded-xs border ${
-                        b.keyframe ? 'border-acc/60 text-acc' : 'border-[#343a3f] text-[#697077]'
-                      }`}
-                      title={b.keyframe ? t('Track keyframe', 'Keyframe của track') : t('Track, interpolated', 'Track, nội suy')}
-                    >
-                      {b.keyframe ? 'TRK◆' : 'TRK'}
-                    </span>
-                  )}
+                  <span className="absolute left-0 top-0 bottom-0 w-1.5" style={{ background: classColor(b.class) }} />
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-baseline gap-2">
+                      <span className="text-[13px] text-st-faint tabular-nums">#{idx + 1}</span>
+                      <span className={`truncate uppercase text-[14px] tracking-wide text-st-text ${isSel ? 'font-semibold' : 'font-medium'}`}>{classLabel(b.class)}</span>
+                    </div>
+                    <div className="text-xs text-st-faint tabular-nums mt-0.5">
+                      {pointCounts.get(b.id) ?? 0} {t('pts', 'điểm')} · {Math.hypot(b.cx, b.cy).toFixed(1)} m
+                    </div>
+                  </div>
                   {b.outside && (
-                    <span className="text-[11px] px-1 rounded-xs border border-[#343a3f] text-[#697077]" title={t('Outside the frame', 'Nằm ngoài frame')}>
+                    <span className="text-[11px] px-1 rounded-xs border border-st-border text-st-faint" title={t('Outside the frame', 'Nằm ngoài frame')}>
                       OUT
                     </span>
                   )}
                   {b.occluded && (
-                    <span className="text-[11px] px-1 rounded-xs border border-amber-300/50 text-amber-300" title={t('Occluded', 'Bị che')}>
+                    <span className="text-[11px] px-1 rounded-xs border border-warn/50 text-warn" title={t('Occluded', 'Bị che')}>
                       OCC
                     </span>
                   )}
-                  <span className="text-[11px] w-9 text-right">{pointCounts.get(b.id) ?? 0}p</span>
-                  <button onClick={toggle(setHidden)} className="hover:text-white cursor-pointer">
-                    {isHidden ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                  <button onClick={toggle(setHidden)} className="p-1 rounded-sm hover:bg-st-hover hover:text-st-text cursor-pointer">
+                    {isHidden ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
-                  <button onClick={toggle(setLocked)} className="hover:text-white cursor-pointer">
-                    {isLocked ? <Lock className="w-3 h-3 text-amber-300" /> : <Unlock className="w-3 h-3" />}
+                  <button onClick={toggle(setLocked)} className="p-1 rounded-sm hover:bg-st-hover hover:text-st-text cursor-pointer">
+                    {isLocked ? <Lock className="w-4 h-4 text-warn" /> : <Unlock className="w-4 h-4" />}
                   </button>
                 </div>
               );
@@ -1242,21 +1328,46 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
 
           )}
 
-          {/* Attributes */}
+          {/* Properties dock: always at the bottom of the Objects tab; a frame summary until a cuboid is selected */}
+          {panelTab === 'objects' && !selected && (
+            <div className="shrink-0 h-[42%] overflow-y-auto border-t border-st-border p-3 space-y-3">
+              <div className="text-xs text-st-muted">{t('Properties', 'Thuộc tính')}</div>
+              <div className="flex items-center gap-2 text-[13px] text-st-faint">
+                <MousePointer2 className="w-4 h-4 shrink-0" />
+                {t('Select a cuboid to edit its label and attributes', 'Chọn một cuboid để sửa label và thuộc tính')}
+              </div>
+              {annotations.length > 0 && (
+                <div className="pt-1 space-y-1.5">
+                  <div className="text-xs text-st-muted">{t('In this frame', 'Trong frame này')}</div>
+                  {Object.entries(
+                    annotations.reduce<Record<string, number>>((m, b) => ((m[b.class] = (m[b.class] ?? 0) + 1), m), {}),
+                  )
+                    .sort((a, b) => b[1] - a[1])
+                    .map(([c, n]) => (
+                      <div key={c} className="flex items-center gap-2.5 text-[13px]">
+                        <span className="w-2.5 h-2.5 rounded-xs shrink-0" style={{ background: classColor(c) }} />
+                        <span className="flex-1 uppercase tracking-wide text-st-text2">{classLabel(c)}</span>
+                        <span className="tabular-nums text-st-muted">{n}</span>
+                      </div>
+                    ))}
+                </div>
+              )}
+            </div>
+          )}
           {panelTab === 'objects' && selected && (
-            <div className="shrink-0 border-t border-[#343a3f] p-2.5 space-y-2">
+            <div className="shrink-0 h-[42%] overflow-y-auto border-t border-st-border p-3 space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-mono-tech text-[#a2a9b0]">
+                <span className="text-xs text-st-muted">
                   {t('Attributes', 'Thuộc tính')} · {selected.id}
                 </span>
-                <span className="text-[11px] font-mono-tech text-acc">
+                <span className="text-xs text-acc">
                   {pointCounts.get(selected.id) ?? 0} {t('pts inside', 'điểm bên trong')}
                 </span>
               </div>
               <select
                 value={selected.class}
                 onChange={(e) => setClass(e.target.value)}
-                className="w-full bg-[#121619] border border-[#343a3f] rounded-sm text-[11px] font-mono-tech text-white px-2 py-1"
+                className="w-full bg-st-panel border border-st-border rounded-sm text-[13px] text-st-text px-2 h-9"
               >
                 {/* an imported box may carry a class that is not in the dataset list: keep it selectable */}
                 {(labelClasses.includes(selected.class) ? labelClasses : [...labelClasses, selected.class]).map((c) => (
@@ -1265,35 +1376,92 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
                   </option>
                 ))}
               </select>
-              <div className="grid grid-cols-3 gap-1">
-                {(
-                  [
-                    ['cx', 'x'],
-                    ['cy', 'y'],
-                    ['cz', 'z'],
-                    ['dx', t('L', 'Dài')],
-                    ['dy', t('W', 'Rộng')],
-                    ['dz', t('H', 'Cao')],
-                  ] as [keyof Box3D, string][]
-                ).map(([key, label]) => (
-                  <NumberField
-                    key={`${selected.id}-${key}`}
-                    label={label}
-                    value={selected[key] as number}
-                    step={0.05}
-                    disabled={locked.has(selected.id)}
-                    onCommit={(v) => updateBox({ ...selected, [key]: key.startsWith('d') ? Math.max(0.1, v) : v })}
-                  />
-                ))}
-                <NumberField
-                  key={`${selected.id}-yaw`}
-                  label="yaw°"
-                  value={Number(((selected.yaw * 180) / Math.PI).toFixed(1))}
-                  step={1}
-                  disabled={locked.has(selected.id)}
-                  onCommit={(v) => updateBox({ ...selected, yaw: Number(normalizeYaw((v * Math.PI) / 180).toFixed(4)) })}
-                />
+              {/* Size and range only: position and heading are edited by dragging in the 3D and side views, not by typing */}
+              <div className="text-xs text-st-muted">
+                {selected.dx.toFixed(1)} × {selected.dy.toFixed(1)} × {selected.dz.toFixed(1)} m,{' '}
+                {Math.hypot(selected.cx, selected.cy).toFixed(1)} m {t('away', 'từ xe')}
               </div>
+              {/* Custom attributes of this label (CVAT-style) */}
+              {(() => {
+                const spec = labelSpecs.find((x) => x.name === selected.class);
+                if (!spec?.attributes.length) return null;
+                const vals = attributeValues(spec, selected.attributes);
+                const dis = locked.has(selected.id);
+                const setAttr = (a: AttrSpec, v: string) => {
+                  if (vals[a.name] === v) return;
+                  if (!a.mutable && selected.track_id && onSetTrackAttribute) onSetTrackAttribute(selected.track_id, a.name, v);
+                  else updateBox({ ...selected, attributes: { ...(selected.attributes ?? {}), [a.name]: v } });
+                  setStatus(t(`${selected.id}: ${a.name} = ${v}`, `${selected.id}: ${a.name} = ${v}`));
+                };
+                const input =
+                  'flex-1 min-w-0 bg-st-panel border border-st-border rounded-sm text-xs text-st-text px-1.5 py-0.5 focus-visible:outline focus-visible:outline-1 focus-visible:outline-acc';
+                return (
+                  <div className="space-y-1 pb-1">
+                    <div className="text-[10px] text-st-muted">
+                      {t('Attributes', 'Thuộc tính')} · {spec.name}
+                    </div>
+                    {spec.attributes.map((a) => (
+                      <div key={a.name} className="flex items-center gap-2 text-xs text-st-text2">
+                        <span
+                          className="w-24 shrink-0 truncate"
+                          title={
+                            a.mutable
+                              ? t('Can change from frame to frame along a track', 'Có thể đổi theo từng frame của track')
+                              : t('One value for the whole track', 'Một giá trị cho cả track')
+                          }
+                        >
+                          {a.name}
+                          {!a.mutable && <span className="text-st-faint"> {t('(track)', '(cả track)')}</span>}
+                        </span>
+                        {a.input_type === 'checkbox' ? (
+                          <input
+                            type="checkbox"
+                            checked={vals[a.name] === 'true'}
+                            disabled={dis}
+                            onChange={(e) => setAttr(a, e.target.checked ? 'true' : 'false')}
+                            className="accent-[var(--color-acc,#00E0FF)] cursor-pointer"
+                          />
+                        ) : a.input_type === 'radio' ? (
+                          <div className="flex flex-wrap gap-1">
+                            {a.values.map((v) => (
+                              <button
+                                key={v}
+                                disabled={dis}
+                                onClick={() => setAttr(a, v)}
+                                aria-pressed={vals[a.name] === v}
+                                className={`px-1.5 py-0.5 rounded-sm border text-[10px] cursor-pointer ${
+                                  vals[a.name] === v ? 'border-acc text-acc' : 'border-st-border text-st-muted hover:text-st-text'
+                                }`}
+                              >
+                                {v}
+                              </button>
+                            ))}
+                          </div>
+                        ) : a.input_type === 'select' ? (
+                          <select value={vals[a.name]} disabled={dis} onChange={(e) => setAttr(a, e.target.value)} className={`${input} cursor-pointer`}>
+                            {a.values.map((v) => (
+                              <option key={v} value={v}>
+                                {v}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            key={`${selected.id}-${a.name}-${vals[a.name]}`}
+                            type={a.input_type === 'number' ? 'number' : 'text'}
+                            defaultValue={vals[a.name]}
+                            disabled={dis}
+                            {...(a.input_type === 'number' ? { min: a.values[0], max: a.values[1], step: a.values[2] } : {})}
+                            onBlur={(e) => setAttr(a, e.target.value)}
+                            onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+                            className={input}
+                          />
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
               <div className="grid grid-cols-2 gap-1">
                 {(
                   [
@@ -1315,42 +1483,57 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
                     {label}
                   </button>
                 ))}
-                <button className={actBtn} onClick={flipHeading} title="R" disabled={locked.has(selected.id)}>
-                  <ArrowLeftRight className="w-3 h-3" /> {t('Flip heading', 'Đảo hướng')}
+              </div>
+              {/* Rare actions as one row of icons, the name and key in the tooltip */}
+              <div className="grid grid-cols-4 gap-1">
+                <button className={`${actBtn} justify-center`} onClick={flipHeading} title={t('Flip heading (R)', 'Đảo hướng (R)')} aria-label={t('Flip heading', 'Đảo hướng')} disabled={locked.has(selected.id)}>
+                  <ArrowLeftRight className="w-4 h-4" />
                 </button>
-                <button className={actBtn} onClick={snapSelected} title="G">
-                  <ArrowDownToLine className="w-3 h-3" /> {t('Ground', 'Mặt đất')}
+                <button className={`${actBtn} justify-center`} onClick={snapSelected} title={t('Snap to ground (G)', 'Đặt sát mặt đất (G)')} aria-label={t('Snap to ground', 'Đặt sát mặt đất')}>
+                  <ArrowDownToLine className="w-4 h-4" />
                 </button>
-                <button className={actBtn} onClick={duplicateSelected} title="Ctrl+D">
-                  <Copy className="w-3 h-3" /> {t('Copy', 'Nhân bản')}
+                <button className={`${actBtn} justify-center`} onClick={duplicateSelected} title={t('Duplicate (Ctrl+D)', 'Nhân bản (Ctrl+D)')} aria-label={t('Duplicate', 'Nhân bản')}>
+                  <Copy className="w-4 h-4" />
                 </button>
-                <button className={`${actBtn} text-red-300`} onClick={deleteSelected} title="Del">
-                  <Trash2 className="w-3 h-3" /> {t('Delete', 'Xoá')}
-                </button>
-                <button
-                  className={`${actBtn} col-span-2`}
-                  onClick={saveSelectedToBank}
-                  disabled={!pointsBuffer || savingToBank || (pointCounts.get(selected.id) ?? 0) === 0}
-                  title={t('Store the points of this cuboid in your Object Bank (private)', 'Lưu điểm trong cuboid vào Object Bank của bạn (riêng tư)')}
-                >
-                  <Archive className="w-3 h-3" />{' '}
-                  {savingToBank ? t('Saving…', 'Đang lưu…') : t('Save to Object Bank', 'Lưu vào Object Bank')}
+                <button className={`${actBtn} justify-center text-red-400`} onClick={deleteSelected} title={t('Delete (Del)', 'Xoá (Del)')} aria-label={t('Delete', 'Xoá')}>
+                  <Trash2 className="w-4 h-4" />
                 </button>
               </div>
+              {/* Track: span, keyframes, speed (CVAT-style) */}
+              {frameCount > 1 && onSetTrackRange && getTrackSpan && (
+                <TrackPanel
+                  key={`${selected.id}-${frameIndex}`}
+                  box={selected}
+                  frameIndex={frameIndex}
+                  frameCount={frameCount}
+                  span={selected.track_id ? getTrackSpan(selected.track_id) : null}
+                  speed={selected.track_id ? trackSpeeds[selected.track_id] : undefined}
+                  t={t}
+                  onGoto={(i) => onGotoFrame?.(i)}
+                  onMakeTrack={(start, end) => {
+                    const tid = newTrackId();
+                    commit(annotations.map((b) => (b.id === selected.id ? { ...b, id: tid, track_id: tid, keyframe: true } : b)));
+                    setSelectedId(tid);
+                    // the edit above runs the track to the end of the sequence; then set it to [start, end] (start may be earlier)
+                    setTimeout(() => onSetTrackRange(tid, start, end), 0);
+                  }}
+                  onRange={(a, b) => selected.track_id && onSetTrackRange(selected.track_id, a, b)}
+                />
+              )}
             </div>
           )}
 
           {/* Agreement with GT */}
           {evalVsGt && (
-            <div className="shrink-0 border-t border-[#343a3f] p-2.5 text-[11px] font-mono-tech space-y-1">
-              <div className="text-[11px] text-[#a2a9b0]">
+            <div className="shrink-0 border-t border-st-border p-2.5 text-[11px] font-mono-tech space-y-1">
+              <div className="text-[11px] text-st-muted">
                 {t('Agreement with nuScenes GT (2 m)', 'Mức khớp với GT nuScenes (2 m)')}
               </div>
-              <div className="text-slate-200">
+              <div className="text-st-text">
                 TP <span className="text-ok">{evalVsGt.tp}</span> · FP{' '}
                 <span className="text-orange-400">{evalVsGt.fp}</span> · FN <span className="text-red-400">{evalVsGt.fn}</span>
               </div>
-              <div className="text-[#a2a9b0]">
+              <div className="text-st-muted">
                 Precision {(evalVsGt.p * 100).toFixed(0)}% · Recall {(evalVsGt.r * 100).toFixed(0)}%
               </div>
             </div>
@@ -1377,7 +1560,7 @@ const NumberField: React.FC<{
   };
   return (
     <label className="flex flex-col gap-0.5">
-      <span className="text-[11px] font-mono-tech text-[#697077]">{label}</span>
+      <span className="text-[11px] font-mono-tech text-st-faint">{label}</span>
       <input
         type="number"
         step={step}
@@ -1388,8 +1571,80 @@ const NumberField: React.FC<{
         onKeyDown={(e) => {
           if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
         }}
-        className="w-full bg-[#121619] border border-[#343a3f] rounded-sm text-[11px] font-mono-tech text-white px-1.5 py-0.5 disabled:opacity-50"
+        className="w-full bg-st-panel border border-st-border rounded-sm text-[11px] font-mono-tech text-st-text px-1.5 py-0.5 disabled:opacity-50"
       />
     </label>
+  );
+};
+
+/** Track controls for the selected cuboid: its frame span (editable), keyframes to jump to, measured speed. */
+const TrackPanel: React.FC<{
+  box: Box3D;
+  frameIndex: number;
+  frameCount: number;
+  span: { start: number; end: number; keys: number[] } | null;
+  speed?: number;
+  t: (en: string, vi: string) => string;
+  onGoto: (i: number) => void;
+  onMakeTrack: (start: number, end: number) => void;
+  onRange: (start: number, end: number) => void;
+}> = ({ box, frameIndex, frameCount, span, speed, t, onGoto, onMakeTrack, onRange }) => {
+  const [a, setA] = React.useState(span ? span.start + 1 : frameIndex + 1);
+  const [b, setB] = React.useState(span ? span.end + 1 : frameCount);
+  // Follow the track when it is created, re-ranged or another box is selected
+  React.useEffect(() => {
+    setA(span ? span.start + 1 : frameIndex + 1);
+    setB(span ? span.end + 1 : frameCount);
+  }, [box.track_id, span?.start, span?.end, frameIndex, frameCount]);
+  const clamp = (v: number) => Math.max(1, Math.min(frameCount, Math.round(v) || 1));
+  const field = 'w-14 h-8 bg-st-sunken border border-st-border rounded-md text-xs text-st-text px-2';
+  const btn = 'h-8 px-3 rounded-md text-xs bg-st-control border border-st-border hover:border-acc text-st-text cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed';
+  if (!box.track_id || !span) {
+    return (
+      <div className="pt-2 border-t border-st-border space-y-1.5">
+        <div className="text-[11px] text-st-muted">{t('Make it a track (interpolated over frames)', 'Biến thành track (nội suy qua các frame)')}</div>
+        <div className="flex items-center gap-1.5 text-xs text-st-text2">
+          {t('from frame', 'từ frame')}
+          <input type="number" min={1} max={frameIndex + 1} value={a} onChange={(e) => setA(Math.min(frameIndex + 1, clamp(Number(e.target.value))))} className={field} />
+          {t('to', 'đến')}
+          <input type="number" min={frameIndex + 1} max={frameCount} value={b} onChange={(e) => setB(clamp(Number(e.target.value)))} className={field} />
+          <button className={btn} onClick={() => onMakeTrack(Math.min(frameIndex, a - 1), Math.max(frameIndex, b - 1))}>
+            {t('Create', 'Tạo')}
+          </button>
+        </div>
+      </div>
+    );
+  }
+  const prevKey = [...span.keys].reverse().find((k) => k < frameIndex);
+  const nextKey = span.keys.find((k) => k > frameIndex);
+  return (
+    <div className="pt-2 border-t border-st-border space-y-1.5">
+      <div className="flex items-center justify-between text-xs">
+        <span className="text-st-muted">
+          {t('Track', 'Track')} <span className="text-st-text font-mono-tech">{box.track_id}</span> · {box.keyframe ? t('keyframe', 'keyframe') : t('interpolated', 'nội suy')}
+        </span>
+        {speed !== undefined && <span className="font-mono-tech text-acc">{(speed * 3.6).toFixed(0)} km/h</span>}
+      </div>
+      <div className="flex items-center gap-1.5 text-xs text-st-text2">
+        {t('frames', 'frame')}
+        <input type="number" min={1} max={frameCount} value={a} onChange={(e) => setA(clamp(Number(e.target.value)))} className={field} />
+        –
+        <input type="number" min={1} max={frameCount} value={b} onChange={(e) => setB(clamp(Number(e.target.value)))} className={field} />
+        <button className={btn} disabled={a > b || (a === span.start + 1 && b === span.end + 1)} onClick={() => onRange(a - 1, b - 1)}>
+          {t('Apply', 'Áp dụng')}
+        </button>
+      </div>
+      <div className="flex items-center gap-1.5 text-xs text-st-muted">
+        <button className={btn} disabled={prevKey === undefined} onClick={() => prevKey !== undefined && onGoto(prevKey)} title={t('Previous keyframe', 'Keyframe trước')} aria-label={t('Previous keyframe', 'Keyframe trước')}>
+          ◀
+        </button>
+        <span className="flex-1 text-center" title={t('Move or resize the box on any frame to add a keyframe; frames in between are interpolated.', 'Kéo hoặc chỉnh box ở frame bất kỳ để thêm keyframe; các frame ở giữa được nội suy.')}>
+          {span.keys.length} keyframe
+        </span>
+        <button className={btn} disabled={nextKey === undefined} onClick={() => nextKey !== undefined && onGoto(nextKey)} title={t('Next keyframe', 'Keyframe sau')} aria-label={t('Next keyframe', 'Keyframe sau')}>
+          ▶
+        </button>
+      </div>
+    </div>
   );
 };

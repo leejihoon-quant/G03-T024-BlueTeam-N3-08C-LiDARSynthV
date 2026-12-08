@@ -14,8 +14,9 @@ import type { Box3D } from '../types';
 
 export const STRIDE = 5; // x, y, z, intensity, label
 
-export type ObjClass = 'car' | 'truck' | 'motorbike' | 'bicycle' | 'pedestrian';
-export const OBJ_CLASSES: ObjClass[] = ['car', 'truck', 'motorbike', 'bicycle', 'pedestrian'];
+export type ObjClass = 'car' | 'truck' | 'bus' | 'motorbike' | 'cargo_motorbike' | 'cargo_tricycle' | 'bicycle' | 'pedestrian';
+/** Order = hotkeys 1..8 (the original five first). */
+export const OBJ_CLASSES: ObjClass[] = ['car', 'truck', 'motorbike', 'bicycle', 'pedestrian', 'bus', 'cargo_motorbike', 'cargo_tricycle'];
 
 export interface ClassPrior {
   l: number;
@@ -29,18 +30,26 @@ export interface ClassPrior {
 export const CLASS_PRIORS: Record<ObjClass, ClassPrior> = {
   car: { l: 4.6, w: 1.95, h: 1.7, minH: 1.2, maxH: 2.4 },
   truck: { l: 6.9, w: 2.5, h: 2.9, minH: 2.0, maxH: 4.2 },
+  bus: { l: 11.0, w: 2.9, h: 3.4, minH: 2.4, maxH: 4.4 },
   motorbike: { l: 2.0, w: 0.8, h: 1.5, minH: 0.9, maxH: 2.0 },
+  /** VN: motorbike with a bulky load strapped behind the rider */
+  cargo_motorbike: { l: 2.2, w: 1.1, h: 1.7, minH: 1.0, maxH: 2.4 },
+  /** VN: xe ba gác, motor tricycle pulling a cargo bed */
+  cargo_tricycle: { l: 2.9, w: 1.35, h: 1.5, minH: 0.9, maxH: 2.3 },
   bicycle: { l: 1.7, w: 0.6, h: 1.3, minH: 0.8, maxH: 1.9 },
   pedestrian: { l: 0.7, w: 0.7, h: 1.75, minH: 1.0, maxH: 2.1 },
 };
 
-/** Studio palette per class: muted, evenly weighted hues that read on the dark chrome without glowing. */
+/** Studio palette per class: soft pastels of even lightness that sit calmly on the dark chrome. */
 export const CLASS_COLORS: Record<ObjClass, string> = {
-  car: '#5AB4D6',
-  truck: '#9D8CE0',
+  car: '#E9C46A',
+  truck: '#A99BF0',
+  bus: '#E6A57E',
   motorbike: '#6CC495',
-  bicycle: '#E08BB0',
-  pedestrian: '#E3B55C',
+  cargo_motorbike: '#A6C877',
+  cargo_tricycle: '#9FB4C7',
+  bicycle: '#7DD3C8',
+  pedestrian: '#F0A0C0',
 };
 
 const customColors = new Map<string, string>();
