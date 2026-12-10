@@ -7,7 +7,11 @@
  *  - Near-field raindrop backscatter returns
  *  - Tyre spray: per-vehicle-type plumes ray-marched along the lasers (speed, water film, range, occlusion)
  *  - Sensor max-range cut
- *  - Inserted objects: real returns from the object bank + range-image (z-buffer) occlusion, both ways
+ *  - Inserted objects: real returns from the object bank, hidden both ways by
+ *      · a range-image z-buffer (same laser, nearer return wins; ±1 azimuth bin so sparse scans still block), and
+ *      · solid silhouettes: a scene return behind an inserted body is in its shadow, and an inserted return behind a
+ *        labelled real object or another inserted object is hidden, even where the nearer scan has gaps
+ *      and put through the same weather as the scene (extinction, max range).
  */
 import type { Box3D, ColorMode } from '../types';
 import { bankPointsWorld } from './objectBank';
@@ -17,6 +21,7 @@ import {
   getGround,
   hash01,
   isEgoPoint,
+  makeOcclusionTester,
 } from './geometry';
 
 export interface WeatherSim {
@@ -128,6 +133,18 @@ export function buildCloud({ buf, colorMode, weather: w, inserted, sprayBoxes, e
       if (cur === undefined || d < cur) insNear.set(key, d);
     }
   });
+  // Solid silhouettes: inserted bodies cast a shadow on the scene; labelled real objects and other inserted
+  // bodies hide inserted returns behind them.
+  const insShadow = makeOcclusionTester(inserted);
+  const realBodies = makeOcclusionTester(sprayBoxes.filter((b) => !b.bank_id && !inserted.some((i) => i.id === b.id)));
+  const nearAny = (m: Map<number, number>, key: number) => {
+    let best: number | undefined;
+    for (const k of [key, key - 1, key + 1]) {
+      const v = m.get(k);
+      if (v !== undefined && (best === undefined || v < best)) best = v;
+    }
+    return best;
+  };
   const sceneNear = new Map<number, number>();
   if (insNear.size) {
     for (let i = 0; i < base; i++) {
@@ -136,7 +153,7 @@ export function buildCloud({ buf, colorMode, weather: w, inserted, sprayBoxes, e
       const z = buf[i * STRIDE + 2];
       const d = Math.hypot(x, y, z);
       const key = pix(x, y, z, d);
-      if (!insNear.has(key)) continue;
+      if (!insNear.has(key) && !insNear.has(key - 1) && !insNear.has(key + 1)) continue;
       const cur = sceneNear.get(key);
       if (cur === undefined || d < cur) sceneNear.set(key, d);
     }
@@ -224,7 +241,7 @@ export function buildCloud({ buf, colorMode, weather: w, inserted, sprayBoxes, e
       intensity *= 1 - 0.5 * w.wetRoad;
     }
     const near = insNear.size ? insNear.get(pix(x, y, z, d)) : undefined;
-    if (near !== undefined && near < d - OCC_EPS) {
+    if ((near !== undefined && near < d - OCC_EPS) || (inserted.length && insShadow.occludes(x, y, z))) {
       stats.occluded++;
       continue;
     }
@@ -244,9 +261,15 @@ export function buildCloud({ buf, colorMode, weather: w, inserted, sprayBoxes, e
       const y = pts[k * STRIDE + 1];
       const z = pts[k * STRIDE + 2];
       const d = Math.hypot(x, y, z);
+      if (d > w.maxRange) continue;
       const key = pix(x, y, z, d);
-      const sn = sceneNear.get(key);
-      if ((sn !== undefined && sn < d - OCC_EPS) || (insNear.get(key) ?? d) < d - OCC_EPS) {
+      const sn = nearAny(sceneNear, key);
+      if (
+        (sn !== undefined && sn < d - OCC_EPS) ||
+        (insNear.get(key) ?? d) < d - OCC_EPS ||
+        realBodies.occludes(x, y, z) ||
+        insShadow.occludes(x, y, z, box.id)
+      ) {
         stats.occluded++;
         continue;
       }

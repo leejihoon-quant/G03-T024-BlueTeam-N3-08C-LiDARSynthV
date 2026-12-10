@@ -31,7 +31,7 @@ import { LangToggle, useI18n } from '../i18n';
 import { useAuth } from '../auth';
 import { bevOverlap, classColor } from '../lib/geometry';
 import { DEFAULT_AUTO_LABEL, autoLabelScene } from '../lib/autoLabel';
-import { applyFrameEdit, nextTrackId, setTrackRange, trackSpan, trackSpeeds, type Poses } from '../lib/tracks';
+import { applyFrameEdit, nextTrackId, setTrackRange, trackCollisions, trackSpan, trackSpeeds, type Poses } from '../lib/tracks';
 import { importNuScenes, isNuScenesTables } from '../lib/nuscenesImport';
 import { ensureBankPoints, fitTrackTemplates, getObjectBank, loadObjectBank } from '../lib/objectBank';
 import { classNamesForConfig, datasetFiles, type ExportFormat, type FrameExport } from '../lib/exportFormats';
@@ -104,6 +104,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
 
 
   const [colorMode, setColorMode] = useState<ColorMode>('cinema');
+  const [labelTint, setLabelTint] = useState(true);
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('ego3d');
   const [pointSize, setPointSize] = useState<number>(0.16);
   const [weather, setWeather] = useState<WeatherSim>({ ...DEFAULT_WEATHER, spray: true, animateRain: true });
@@ -212,7 +213,13 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
     () => (frameIndex >= 0 ? trackSpeeds(annoStore, frameOrder, frameIndex, poses, frameTimes) : {}),
     [annoStore, frameOrder, frameIndex, poses, frameTimes],
   );
-  const getTrackSpan = useCallback((tid: string) => trackSpan(annoStore, frameOrder, tid), [annoStore, frameOrder]);
+  const getTrackSpan = useCallback(
+    (tid: string) => {
+      const sp = trackSpan(annoStore, frameOrder, tid);
+      return sp ? { ...sp, hits: trackCollisions(annoStore, frameOrder, tid) } : null;
+    },
+    [annoStore, frameOrder],
+  );
   const applyTrackRange = useCallback(
     (tid: string, start: number, end: number) => setAnnoStore((s) => withTrackScans(setTrackRange(s, frameOrder, tid, start, end, poses))),
     [frameOrder, poses],
@@ -583,12 +590,23 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
     const t0 = performance.now();
     const cvatFrames: CvatFrame[] = [];
     const perFrame: Record<string, unknown>[] = [];
+    // Inserted objects carry only a bank id: their real returns must be in the exported cloud too.
+    const bankIds = uploaded.flatMap((f) => (annoStore[f.id] ?? []).map((b) => b.bank_id).filter(Boolean));
+    if (bankIds.length) {
+      setDatasetBusy(t('Loading inserted objects from the Object Bank…', 'Đang tải vật chèn từ Object Bank…'));
+      await loadObjectBank();
+      await ensureBankPoints(bankIds);
+    }
     for (let i = 0; i < uploaded.length; i++) {
       const f = uploaded[i];
       setDatasetBusy(t(`CVAT: simulating ${i + 1}/${uploaded.length}: ${f.name}`, `CVAT: đang mô phỏng ${i + 1}/${uploaded.length}: ${f.name}`));
       await tick();
-      const boxes = annoStore[f.id] ?? [];
-      const sim = buildCloud({ buf: f.buffer, colorMode: 'cinema', weather, inserted: [], sprayBoxes: boxes, emitRaw: true });
+      const allBoxes = annoStore[f.id] ?? [];
+      const sp = trackSpeeds(annoStore, frameOrder, i, poses, frameTimes);
+      const sprayBoxes = allBoxes.map((b) => (b.track_id && sp[b.track_id] !== undefined ? { ...b, speed: sp[b.track_id] } : b));
+      const sim = buildCloud({ buf: f.buffer, colorMode: 'cinema', weather, inserted: allBoxes.filter((b) => b.bank_id), sprayBoxes, emitRaw: true });
+      // an inserted object fully hidden by occlusion and weather is not in the frame: no label for it
+      const boxes = allBoxes.filter((b) => !b.bank_id || (sim.stats.perInserted[b.id]?.kept ?? 0) > 0);
       // Points and cuboids both stay in the studio's internal axes (x forward, y left, z up).
       cvatFrames.push({ name: f.name, points: sim.raw!, boxes: boxes.map((b) => ({ ...b, attributes: attributeValues(specOf(b.class), b.attributes) })) });
       let overlapPairs = 0;
@@ -632,7 +650,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
         `Xuất CVAT: ${uploaded.length} frame · hợp lệ ${validFrames}/${uploaded.length} · ${report.scenes_per_hour} scene/giờ`,
       ),
     );
-  }, [annoStore, cvatFormat, cvatName, cvatPointFormat, labelSpecs, specOf, t, uploaded, weather]);
+  }, [annoStore, cvatFormat, cvatName, cvatPointFormat, frameOrder, frameTimes, labelSpecs, poses, specOf, t, uploaded, weather]);
 
   /** Deletes saved frames (file + labels) from storage now; failures are retried on the next Save. */
   const deleteFromStorage = useCallback(
@@ -1248,6 +1266,10 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
                       </button>
                     ))}
                   </div>
+                  <label className="flex items-center gap-2 text-xs text-st-text2 cursor-pointer select-none">
+                    <input type="checkbox" checked={labelTint} onChange={(e) => setLabelTint(e.target.checked)} className="accent-[var(--color-acc)]" />
+                    {t('Colour points inside cuboids by label', 'Tô màu điểm trong cuboid theo nhãn')}
+                  </label>
 
                   {slider(t('Point size', 'Kích thước điểm'), pointSize, pointSize.toFixed(2), 0.08, 0.3, 0.01, setPointSize)}
                   </div>
@@ -1299,6 +1321,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
               pointsBuffer={pointsBuffer}
               weather={weather}
               colorMode={colorMode}
+              labelTint={labelTint}
               pointSize={pointSize}
               cameraPreset={cameraPreset}
               annotations={sceneAnnotations}

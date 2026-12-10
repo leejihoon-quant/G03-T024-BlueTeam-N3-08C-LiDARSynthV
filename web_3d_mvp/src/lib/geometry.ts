@@ -42,7 +42,7 @@ export const CLASS_PRIORS: Record<ObjClass, ClassPrior> = {
 
 /** Studio palette per class: soft pastels of even lightness that sit calmly on the dark chrome. */
 export const CLASS_COLORS: Record<ObjClass, string> = {
-  car: '#E9C46A',
+  car: '#00E0FF',
   truck: '#A99BF0',
   bus: '#E6A57E',
   motorbike: '#6CC495',
@@ -704,8 +704,9 @@ export function findFreePlacement(
 const HDL32_ELEV = Array.from({ length: 32 }, (_, i) => -30.67 + i * 1.333);
 const AZ_STEP = (0.2 * Math.PI) / 180;
 
+/** Riders and pedestrians are rounded; every vehicle body (car, truck, bus, cargo) is a box. */
 function shapeOf(cls: string): 'box' | 'ellipsoid' {
-  return cls === 'car' || cls === 'truck' ? 'box' : 'ellipsoid';
+  return cls === 'pedestrian' || cls === 'bicycle' || cls === 'motorbike' ? 'ellipsoid' : 'box';
 }
 
 /** Ray/shape intersection in the object's local frame. Returns the entry `t` or null. */
@@ -792,26 +793,31 @@ export function raycastObjectPoints(b: Box3D): Float32Array {
 }
 
 export interface OcclusionTester {
-  occludes: (x: number, y: number, z: number) => boolean;
+  /** True when the laser to (x, y, z) enters one of the boxes before it reaches the point. `skipId`: a box that never blocks (the point's own object). */
+  occludes: (x: number, y: number, z: number, skipId?: string) => boolean;
 }
 
-/** Range-image style occlusion: a background point is removed if its ray hits an inserted object first. */
-export function makeOcclusionTester(boxes: Box3D[]): OcclusionTester {
+/**
+ * Silhouette occlusion: a point is hidden when its laser ray passes through a solid object first.
+ * Each cuboid is shrunk by `shrink` (a label box is a loose fit around the real body) and its lowest
+ * `clearance` metres are left open (lasers pass under a chassis, between wheels).
+ */
+export function makeOcclusionTester(boxes: Box3D[], shrink = 0.9, clearance = 0.25): OcclusionTester {
   const spans = boxes.map((b) => {
+    const dz = Math.max(0.1, b.dz - clearance);
+    const core: Box3D = { ...b, dx: b.dx * shrink, dy: b.dy * shrink, dz: dz * shrink, cz: b.cz + (b.dz - dz) / 2 };
     const [a0, a1] = azimuthSpan(b);
     const near = Math.max(0, Math.hypot(b.cx, b.cy) - Math.hypot(b.dx, b.dy) / 2);
-    return { b, a0, a1, near };
+    return { b: core, id: b.id, mid: (a0 + a1) / 2, half: (a1 - a0) / 2 + 0.01, near };
   });
   return {
-    occludes: (x, y, z) => {
+    occludes: (x, y, z, skipId) => {
       if (!spans.length) return false;
       const r = Math.hypot(x, y);
       const az = Math.atan2(y, x);
       for (const s of spans) {
-        if (r < s.near) continue;
-        const mid = (s.a0 + s.a1) / 2;
-        const d = normalizeYaw(az - mid);
-        if (Math.abs(d) > (s.a1 - s.a0) / 2 + 0.01) continue;
+        if (r < s.near || s.id === skipId) continue;
+        if (Math.abs(normalizeYaw(az - s.mid)) > s.half) continue;
         const t = intersect(s.b, 0, 0, 0, x, y, z);
         if (t !== null && t < 0.985) return true;
       }

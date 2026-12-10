@@ -39,50 +39,21 @@ export const StudioLoader: React.FC<{
 
         {/* Center viewport */}
         <main className="flex-1 min-w-0 p-2.5">
-          <div className="h-full rounded-md border border-[#1a2026] bg-[#030507] flex flex-col items-center justify-center gap-5 overflow-hidden px-6">
-            <div className="sl-stage relative w-full max-w-[560px] aspect-[1090/410]" aria-hidden>
-              <img src="/loading/lidar-car.webp" alt="" className="sl-car absolute inset-0 w-full h-full object-contain" draggable={false} />
-              {/* LiDAR sweep: a bright arc travelling around the ring */}
-              <div className="sl-ring absolute left-[13%] right-[15%] top-[39%] h-[13%]" />
+          <div className="h-full rounded-md border border-[#1a2026] bg-[#030507] flex flex-col items-center justify-center gap-6 overflow-hidden px-6">
+            {/* Only the mark, cascading top to bottom; words for screen readers only */}
+            <CuboidMark />
+            <div className="w-40 h-1 rounded-full bg-[#1c232a] overflow-hidden" aria-hidden>
+              {pct === null ? (
+                <div className="h-full w-1/3 rounded-full bg-[#19d3f0] animate-loading-bar" />
+              ) : (
+                <div className="h-full rounded-full bg-[#19d3f0] transition-[width] duration-300" style={{ width: `${Math.max(pct, 3)}%` }} />
+              )}
             </div>
-
-            <div className="flex flex-col items-center gap-3 w-full max-w-[400px]">
-              <div className="text-2xl md:text-3xl font-semibold tracking-tight">
-                {del ? t('Deleting', 'Đang xoá') : up ? t('Uploading', 'Đang tải lên') : t('Loading', 'Đang tải')}
-                <span className="sl-dots" aria-hidden>
-                  <span>.</span>
-                  <span>.</span>
-                  <span>.</span>
-                </span>
-              </div>
-              <div className="w-full flex items-center gap-3">
-              <div className="flex-1 h-1.5 rounded-full bg-[#2a3138] overflow-hidden">
-                {pct === null ? (
-                  <div className="h-full w-1/6 rounded-full bg-[#19d3f0] shadow-[0_0_12px_#19d3f0] animate-loading-bar" />
-                ) : (
-                  <div
-                    className="h-full rounded-full bg-[#19d3f0] shadow-[0_0_12px_#19d3f0] transition-[width] duration-300"
-                    style={{ width: `${Math.max(pct, 2)}%` }}
-                  />
-                )}
-              </div>
-              <span className="w-11 shrink-0 text-right text-sm font-mono-tech font-semibold text-[#19d3f0] tabular-nums">
-                {pct ?? 0}%
-              </span>
-              </div>
-              <div className="text-xs font-mono-tech text-[#7f8a94] h-4 max-w-full truncate">
-                {detail
-                  ? detail
-                  : pct === null
-                  ? t('Fetching your dataset…', 'Đang lấy dataset của bạn…')
-                  : del
-                    ? t(
-                        `Deleted ${progress.done} / ${progress.total} frames from storage`,
-                        `Đã xoá ${progress.done} / ${progress.total} frame khỏi kho`,
-                      )
-                    : t(`${progress.done} / ${progress.total} frames`, `${progress.done} / ${progress.total} frame`)}
-              </div>
-            </div>
+            <span className="sr-only">
+              {detail ??
+                (del ? t('Deleting', 'Đang xoá') : up ? t('Uploading', 'Đang tải lên') : t('Loading', 'Đang tải'))}
+              {pct !== null ? ` ${pct}%` : ''}
+            </span>
           </div>
         </main>
 
@@ -130,3 +101,36 @@ export const StudioLoader: React.FC<{
     </div>
   );
 };
+
+/**
+ * The mark while work runs: its three layers light up from top to bottom and fade again, on a loop.
+ * Still (fully lit) under reduced motion.
+ */
+const CuboidMark: React.FC = () => (
+  <svg className="sl-mark w-24 h-24" viewBox="0 0 52 52" aria-hidden>
+    <defs>
+      <linearGradient id="slml" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#22F0FF" />
+        <stop offset="100%" stopColor="#00B4D8" />
+      </linearGradient>
+      <linearGradient id="slmr" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#0096FF" />
+        <stop offset="100%" stopColor="#0062D1" />
+      </linearGradient>
+    </defs>
+    <g transform="translate(4,3)">
+      <g className="sl-layer sl-l3">
+        <path d="M4.2 25.5 L21.1 35.8 L21.1 42.5 L4.2 31.5 Z" fill="url(#slml)" />
+        <path d="M39.8 25.5 L22.9 35.8 L22.9 42.5 L39.8 31.5 Z" fill="url(#slmr)" />
+      </g>
+      <g className="sl-layer sl-l2">
+        <path d="M5.5 15.5 L20.7 24.8 L20.7 32.5 L5.5 23.2 Z" fill="#F2F4F8" opacity="0.19" />
+        <path d="M38.5 15.5 L23.3 24.8 L23.3 32.5 L38.5 23.2 Z" fill="#F2F4F8" opacity="0.32" />
+      </g>
+      <g className="sl-layer sl-l1">
+        <path d="M22 3 L38.5 13 L22 23 L5.5 13 Z" fill="#F2F4F8" opacity="0.27" />
+        <path d="M22 3 L38.5 13 L22 23 L5.5 13 Z" stroke="#F2F4F8" strokeOpacity="0.95" strokeWidth="1.3" strokeLinejoin="round" fill="none" />
+      </g>
+    </g>
+  </svg>
+);

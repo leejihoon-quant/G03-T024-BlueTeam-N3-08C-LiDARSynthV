@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type {
@@ -9,7 +9,7 @@ import type {
   PhysicsControls,
   StudioTool,
 } from '../types';
-import { EGO_BOX, classColor, getGround, matchDetections } from '../lib/geometry';
+import { EGO_BOX, boxContains, classColor, getGround, matchDetections } from '../lib/geometry';
 import { buildCloud, DEFAULT_WEATHER, type CloudStats, type WeatherSim } from '../lib/weather';
 
 export interface CameraSyncState {
@@ -33,6 +33,8 @@ interface LidarViewportProps {
   /** Insert tool: draw the target range as a ring on the ground (m). */
   rangeRing?: number | null;
   colorMode: ColorMode;
+  /** Paint the points inside each annotation cuboid in its label's colour (annotate view). */
+  labelTint?: boolean;
   detectorView: DetectorView;
   cameraPreset: CameraPreset;
   pointSize: number;
@@ -84,7 +86,7 @@ function hexOf(css: string): number {
 function getToolDims(tool: StudioTool): { dx: number; dy: number; dz: number; color: number } {
   if (tool === 'place_motorbike') return { dx: 2.0, dy: 0.85, dz: 1.52, color: 0x6cc495 };
   if (tool === 'place_pedestrian') return { dx: 0.7, dy: 0.7, dz: 1.72, color: 0xf0a0c0 };
-  return { dx: 4.5, dy: 1.95, dz: 1.6, color: 0xe9c46a };
+  return { dx: 4.5, dy: 1.95, dz: 1.6, color: 0x00e0ff };
 }
 
 export const LidarViewport: React.FC<LidarViewportProps> = ({
@@ -96,6 +98,7 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
   sprayBoxes,
   rangeRing = null,
   colorMode,
+  labelTint = false,
   detectorView,
   cameraPreset,
   pointSize,
@@ -124,6 +127,9 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
   const pointsGroupRef = useRef<THREE.Group | null>(null);
+  /** Colours of the current cloud before any label tint, and a counter bumped whenever the cloud is rebuilt. */
+  const baseColorsRef = useRef<Float32Array | null>(null);
+  const [cloudVer, setCloudVer] = useState(0);
   const boxesGroupRef = useRef<THREE.Group | null>(null);
   const overlayGroupRef = useRef<THREE.Group | null>(null);
 
@@ -693,10 +699,46 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
       opacity: 0.94,
     });
     group.add(new THREE.Points(geom, mat));
+    baseColorsRef.current = colors.slice();
+    setCloudVer((v) => v + 1);
     onPointCountChange?.(stats.kept + stats.inserted + stats.backscatter + stats.spray);
     onStatsRef.current?.(stats);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pointsBuffer, extraBoxes, sprayBoxes, gtBoxes, colorMode, pointSize, simKey, showEgoPoints, onPointCountChange]);
+
+  // Label tint: points inside a visible annotation cuboid take its label's colour. Only the colour buffer is
+  // rewritten (no re-simulation), from the untinted copy, so dragging a box stays cheap.
+  useEffect(() => {
+    const pts = pointsGroupRef.current?.children[0] as THREE.Points | undefined;
+    const base = baseColorsRef.current;
+    if (!pts || !base) return;
+    const attr = pts.geometry.getAttribute('color') as THREE.BufferAttribute;
+    const col = attr.array as Float32Array;
+    if (col.length !== base.length) return;
+    col.set(base);
+    const boxes = labelTint ? (annotations ?? []).filter((b) => !hiddenIds?.has(b.id)) : [];
+    if (boxes.length) {
+      const pos = pts.geometry.getAttribute('position').array as Float32Array;
+      const tints = boxes.map((b) => {
+        const c = new THREE.Color(classColor(b.class));
+        return { b, r: Math.hypot(b.dx, b.dy) / 2 + 0.1, rgb: [c.r, c.g, c.b] };
+      });
+      for (let k = 0; k < pos.length; k += 3) {
+        const x = pos[k];
+        const y = -pos[k + 2];
+        const z = pos[k + 1];
+        for (const tt of tints) {
+          if (Math.abs(x - tt.b.cx) > tt.r || Math.abs(y - tt.b.cy) > tt.r) continue;
+          if (!boxContains(tt.b, x, y, z, 0.05)) continue;
+          col[k] = tt.rgb[0];
+          col[k + 1] = tt.rgb[1];
+          col[k + 2] = tt.rgb[2];
+          break;
+        }
+      }
+    }
+    attr.needsUpdate = true;
+  }, [annotations, hiddenIds, labelTint, cloudVer]);
 
   // 3D bounding boxes
   useEffect(() => {

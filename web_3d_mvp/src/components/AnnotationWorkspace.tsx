@@ -21,6 +21,8 @@ import {
   Archive,
   PackagePlus,
   Shuffle,
+  ClipboardCopy,
+  ClipboardPaste,
 } from 'lucide-react';
 import { LidarViewport, type PickHit } from './LidarViewport';
 import { ProjectionView, type ProjectionAxis } from './ProjectionView';
@@ -31,6 +33,8 @@ import {
   autoFitCuboid,
   bevOverlap,
   classColor,
+  STRIDE,
+  boxContains,
   countPointsInBox,
   getGround,
   inEgoFootprint,
@@ -43,7 +47,10 @@ import {
 import { useI18n } from '../i18n';
 import { EXPORT_FORMATS, frameLabelFile, type ExportFormat } from '../lib/exportFormats';
 import {
+  GROUND_TOL,
   RANGE_TOL,
+  RETEMPLATE_DEG,
+  viewError,
   bankPointsWorld,
   candidates,
   checkPlacement,
@@ -73,6 +80,8 @@ interface AnnotationWorkspaceProps {
   pointsBuffer: Float32Array | null;
   weather: WeatherSim;
   colorMode: ColorMode;
+  /** Paint the points inside each cuboid in its label's colour. */
+  labelTint?: boolean;
   pointSize: number;
   cameraPreset: CameraPreset;
   annotations: Box3D[];
@@ -94,7 +103,7 @@ interface AnnotationWorkspaceProps {
   frameCount?: number;
   onGotoFrame?: (i: number) => void;
   /** Frames a track spans (indices) and its keyframes. */
-  getTrackSpan?: (trackId: string) => { start: number; end: number; keys: number[] } | null;
+  getTrackSpan?: (trackId: string) => { start: number; end: number; keys: number[]; hits?: number[] } | null;
   /** Make a track run from frame `start` to frame `end` (indices), CVAT-style. */
   onSetTrackRange?: (trackId: string, start: number, end: number) => void;
   /** Ground speed (m/s) of each track on this frame, measured from its neighbouring frames. */
@@ -130,6 +139,25 @@ const SOURCE_TAG: Record<string, string> = {
   inserted: 'REAL',
 };
 
+/**
+ * Cuboid clipboard (Ctrl+C / Ctrl+V), shared by every frame of the session: a cuboid plus the Object Bank id of its
+ * real points. A hand-made cuboid is first saved to the bank (server), so the paste carries its points too.
+ */
+/** above: lowest real return − road (m); lift: box centre − lowest return (m). */
+let cuboidClip: { box: Box3D; above: number; lift: number; frame: string } | null = null;
+/** Bank ids of cuboids already saved by a copy (frame + id + pose): copying the same cuboid again reuses it. */
+const copiedToBank = new Map<string, string>();
+const copyKey = (frame: string, b: Box3D) => [frame, b.id, b.cx, b.cy, b.cz, b.dx, b.dy, b.dz, b.yaw].join('|');
+
+/** Height of an object's lowest returns (5th percentile: one stray point does not decide it). */
+const lowReturn = (zs: number[]) => [...zs].sort((a, b) => a - b)[Math.floor(zs.length * 0.05)];
+
+/** Physical conflicts of an inserted cuboid, as short codes with a value. */
+export interface InsertConflict {
+  kind: 'heading' | 'overlap' | 'ground' | 'closer' | 'occupied';
+  value: string;
+}
+
 export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
   sceneId,
   forward = 'y',
@@ -137,6 +165,7 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
   pointsBuffer,
   weather,
   colorMode,
+  labelTint,
   pointSize,
   cameraPreset,
   annotations,
@@ -488,6 +517,11 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
       setSelectedId(id);
       insCycle.current = { boxId: id, az, list, idx };
       const got = yawToHeading(box.yaw);
+      const warn = conflictsOf(box, others);
+      if (warn.length) {
+        setStatus(t(`Inserted ${box.class} — check: ${conflictText(warn)} · B: next candidate`, `Đã chèn ${classLabel(box.class)} — cần kiểm tra: ${conflictText(warn)} · B: ứng viên khác`));
+        return;
+      }
       setStatus(
         t(
           `Inserted a ${c.o.composite ? 'composite' : 'real'} ${box.class}${c.o.owner === 'me' ? ' (your object)' : ''}: ${c.o.num_points} pts scanned at ${c.o.orig_range} m${c.range !== c.o.orig_range ? `, re-sampled to ${c.range} m` : ''}, heading ${got}° (asked ${insHeading}°, off by ${Math.round(c.headingErr)}°)${c.mirror ? ', mirrored' : ''} · candidate ${idx + 1}/${list.length} · B: next`,
@@ -657,6 +691,159 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
     }
   }, [forward, pointsBuffer, savingToBank, sceneId, selected, t]);
 
+  /**
+   * Physical conflicts of a cuboid that carries bank points: it shows the sensor another side than its scan
+   * (heading), overlaps another cuboid or the ego, floats or sinks (ground), sits closer than its scan was made
+   * (a scan cannot gain rings, so it is sparser than a real one), or stands where the scene already has returns.
+   */
+  const conflictsOf = useCallback(
+    (box: Box3D, list: Box3D[] = annotations): InsertConflict[] => {
+      const out: InsertConflict[] = [];
+      const o = box.bank_id ? bank?.byId.get(box.bank_id) : undefined;
+      if (o) {
+        const err = viewError(o, !!box.mirror, box);
+        if (err > RETEMPLATE_DEG) out.push({ kind: 'heading', value: `${Math.round(err)}°` });
+        if (o.orig_range > Math.hypot(box.cx, box.cy) + RANGE_TOL) out.push({ kind: 'closer', value: `${o.orig_range} m` });
+      }
+      const hit = list.find((a) => a.id !== box.id && bevOverlap(a, box, 0));
+      if (hit) out.push({ kind: 'overlap', value: hit.id });
+      else if (overlapsEgo(box, 0)) out.push({ kind: 'overlap', value: 'ego' });
+      if (ground) {
+        // wheels on the road: the object's lowest real return, else the box bottom
+        const pts = box.bank_id ? bankPointsWorld(box) : null;
+        const zs: number[] = [];
+        if (pts) for (let k = 2; k < pts.length; k += STRIDE) zs.push(pts[k]);
+        const low = zs.length >= 5 ? lowReturn(zs) : box.cz - box.dz / 2;
+        const gap = low - ground.at(box.cx, box.cy);
+        if (Math.abs(gap) > GROUND_TOL) out.push({ kind: 'ground', value: `${gap > 0 ? '+' : ''}${gap.toFixed(2)} m` });
+      }
+      if (pointsBuffer && o) {
+        const chk = checkPlacement(pointsBuffer, box, (x, y) => ground?.at(x, y) ?? 0);
+        if (chk.occupied > 6) out.push({ kind: 'occupied', value: `${chk.occupied}` });
+      }
+      return out;
+    },
+    [annotations, bank, ground, pointsBuffer],
+  );
+  const conflictText = useCallback(
+    (list: InsertConflict[]) =>
+      list
+        .map((c) =>
+          c.kind === 'heading'
+            ? t(`heading off by ${c.value}`, `lệch hướng ${c.value}`)
+            : c.kind === 'overlap'
+              ? t(`overlaps ${c.value}`, `đè lên ${c.value}`)
+              : c.kind === 'ground'
+                ? t(`${c.value} off the ground`, `cách mặt đất ${c.value}`)
+                : c.kind === 'closer'
+                  ? t(`closer than its scan (${c.value}): sparse`, `gần hơn lúc quét (${c.value}): thưa điểm`)
+                  : t(`${c.value} scene points inside`, `trùng ${c.value} điểm của cảnh`),
+        )
+        .join(' · '),
+    [t],
+  );
+  const conflictMap = useMemo(() => {
+    const m = new Map<string, InsertConflict[]>();
+    annotations.forEach((b) => {
+      if (!b.bank_id) return;
+      const c = conflictsOf(b);
+      if (c.length) m.set(b.id, c);
+    });
+    return m;
+  }, [annotations, conflictsOf]);
+
+  /** Ctrl+C: copy the selected cuboid with its points. A hand-made cuboid is saved to the Object Bank first. */
+  const [copying, setCopying] = useState(false);
+  const copySelected = useCallback(async () => {
+    if (!selected || !ground || copying) return;
+    // how far the object's lowest return sits above the road here (its wheels), not the box bottom
+    const src = viewBuffer ?? pointsBuffer;
+    const zs: number[] = [];
+    if (src)
+      for (let i = 0; i < src.length; i += STRIDE)
+        // the object's own returns only (scene 0, inserted 2): not rain backscatter or tyre spray
+        if ((src[i + 4] === 0 || src[i + 4] === 2) && boxContains(selected, src[i], src[i + 1], src[i + 2])) zs.push(src[i + 2]);
+    const low = zs.length >= 5 ? lowReturn(zs) : selected.cz - selected.dz / 2;
+    const above = low - ground.at(selected.cx, selected.cy);
+    const lift = selected.cz - low;
+    if (selected.bank_id) {
+      cuboidClip = { box: selected, above, lift, frame: sceneId };
+      setStatus(t(`Copied ${selected.id} with its real points — Ctrl+V on any frame`, `Đã copy ${selected.id} kèm điểm thật — Ctrl+V ở frame bất kỳ`));
+      return;
+    }
+    if (!pointsBuffer || countPointsInBox(viewBuffer ?? pointsBuffer, selected) === 0) {
+      setStatus(t('This cuboid holds no points to copy', 'Cuboid này không có điểm nào để copy'));
+      return;
+    }
+    const known = copiedToBank.get(copyKey(sceneId, selected));
+    if (known && bank?.byId.has(known)) {
+      cuboidClip = { box: { ...selected, bank_id: known, mirror: undefined }, above, lift, frame: sceneId };
+      setStatus(t(`Copied ${selected.id} (already in your bank) — Ctrl+V on any frame`, `Đã copy ${selected.id} (đã có trong bank) — Ctrl+V ở frame bất kỳ`));
+      return;
+    }
+    setCopying(true);
+    setStatus(t('Saving the cuboid and its points to the Object Bank…', 'Đang lưu cuboid và điểm vào Object Bank…'));
+    try {
+      const obj = await saveToObjectBank(pointsBuffer, selected, forward, `${selected.class} ${sceneId}/${selected.id}`);
+      setMyObjects((list) => (list ? [obj, ...list] : list));
+      const b = await reloadObjectBank();
+      setBank(b);
+      await ensureBankPoints([obj.id]);
+      copiedToBank.set(copyKey(sceneId, selected), obj.id);
+      cuboidClip = { box: { ...selected, bank_id: obj.id, mirror: undefined }, above, lift, frame: sceneId };
+      setStatus(
+        t(
+          `Copied ${selected.id}: ${obj.point_count} points saved to your bank — Ctrl+V on any frame`,
+          `Đã copy ${selected.id}: ${obj.point_count} điểm lưu vào bank của bạn — Ctrl+V ở frame bất kỳ`,
+        ),
+      );
+    } catch (e) {
+      setStatus(t(`Copy failed: ${(e as Error).message}`, `Copy lỗi: ${(e as Error).message}`));
+    } finally {
+      setCopying(false);
+    }
+  }, [bank, copying, forward, ground, pointsBuffer, sceneId, selected, t, viewBuffer]);
+
+  /**
+   * Ctrl+V: the copied cuboid and its points on this frame, at the same place relative to the sensor and the same
+   * height above this frame's ground. Its points are re-sampled onto the beams at the new range and go through
+   * this frame's occlusion and weather; conflicts are flagged, not silently fixed.
+   */
+  const pasteClip = useCallback(() => {
+    const clip = cuboidClip;
+    if (!clip || !ground) {
+      setStatus(t('Nothing copied yet: select a cuboid and press Ctrl+C', 'Chưa copy gì: chọn một cuboid rồi bấm Ctrl+C'));
+      return;
+    }
+    let { cx, cy } = clip.box;
+    if (clip.frame === sceneId) {
+      const [wx, wy] = localDeltaToWorld(clip.box.yaw, 0, clip.box.dy + 0.4);
+      cx += wx;
+      cy += wy;
+    }
+    const id = nextId();
+    const box: Box3D = {
+      ...clip.box,
+      id,
+      cx: Number(cx.toFixed(3)),
+      cy: Number(cy.toFixed(3)),
+      cz: Number((ground.at(cx, cy) + clip.above + clip.lift).toFixed(3)),
+      source: 'inserted',
+      track_id: undefined,
+      keyframe: undefined,
+      score: undefined,
+    };
+    ensureBankPoints([box.bank_id]);
+    commit([...annotations, box]);
+    setSelectedId(id);
+    const c = conflictsOf(box, annotations);
+    setStatus(
+      c.length
+        ? t(`Pasted ${id} — check: ${conflictText(c)}`, `Đã dán ${id} — cần kiểm tra: ${conflictText(c)}`)
+        : t(`Pasted ${id} with its points, re-sampled to ${Math.hypot(cx, cy).toFixed(1)} m`, `Đã dán ${id} kèm điểm, lấy mẫu lại ở ${Math.hypot(cx, cy).toFixed(1)} m`),
+    );
+  }, [annotations, commit, conflictText, conflictsOf, ground, nextId, sceneId, t]);
+
   // Keyboard shortcuts (CVAT-like)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -676,6 +863,12 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
       } else if (ctrl && (k === 'd' || k === 'D')) {
         e.preventDefault();
         duplicateSelected();
+      } else if (ctrl && (k === 'c' || k === 'C') && selected && !window.getSelection()?.toString()) {
+        e.preventDefault();
+        copySelected();
+      } else if (ctrl && (k === 'v' || k === 'V')) {
+        e.preventDefault();
+        pasteClip();
       } else if (ctrl) {
         return;
       } else if ((k === 'b' || k === 'B') && selected?.bank_id && bank) {
@@ -735,7 +928,7 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [annotations, autoFitSelected, bank, deleteSelected, duplicateSelected, flipHeading, ground, labelClasses, maxView, nudge, redo, selected, selectedId, setClass, snapSelected, toggleAttr, undo, updateBox]);
+  }, [annotations, autoFitSelected, bank, copySelected, deleteSelected, duplicateSelected, pasteClip, flipHeading, ground, labelClasses, maxView, nudge, redo, selected, selectedId, setClass, snapSelected, toggleAttr, undo, updateBox]);
 
   const pointCounts = useMemo(() => {
     const m = new Map<string, number>();
@@ -932,6 +1125,7 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
               sprayBoxes={sprayBoxes}
               rangeRing={tool === 'insert' ? insRange : null}
               colorMode={colorMode}
+              labelTint={labelTint}
               detectorView="annotate"
               cameraPreset={cameraPreset === 'orbit' || cameraPreset === 'flythrough' ? 'ego3d' : cameraPreset}
               pointSize={pointSize}
@@ -1286,41 +1480,112 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
                   return n;
                 });
               };
+              const stop = (e: React.SyntheticEvent) => e.stopPropagation();
+              /** Size / position field: live while typing, one undo step when the field is left. */
+              const field = (key: 'dx' | 'dy' | 'dz' | 'cx' | 'cy' | 'cz' | 'yaw', label: string) => {
+                const shown = key === 'yaw' ? Math.round((b.yaw * 180) / Math.PI) : Number(b[key].toFixed(2));
+                return (
+                  <label key={key} className="obj-field flex items-center gap-1.5 min-w-0">
+                    <span className="w-4 shrink-0 text-st-text2">{label}</span>
+                    <input
+                      type="number"
+                      step={key === 'yaw' ? 1 : 0.05}
+                      min={key.startsWith('d') ? 0.1 : undefined}
+                      disabled={isLocked}
+                      defaultValue={shown}
+                      key={`${b.id}-${key}-${shown}`}
+                      onClick={stop}
+                      onKeyDown={(e) => {
+                        e.stopPropagation();
+                        if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                      }}
+                      onBlur={(e) => {
+                        const v = Number(e.target.value);
+                        if (!Number.isFinite(v) || (key.startsWith('d') && v < 0.1) || v === shown) return;
+                        updateBox({ ...b, [key]: key === 'yaw' ? normalizeYaw((v * Math.PI) / 180) : v });
+                      }}
+                      className="w-full min-w-0 h-7 px-1.5 rounded-sm bg-st-bg border border-st-border text-st-text tabular-nums focus-visible:outline focus-visible:outline-1 focus-visible:outline-acc"
+                    />
+                  </label>
+                );
+              };
               return (
                 <div
                   key={b.id}
                   onClick={() => setSelectedId(b.id)}
                   title={`${b.id} · ${SOURCE_TAG[b.source ?? 'manual'] ?? 'MAN'}${b.source === 'auto_label' && b.score != null ? ` ${b.score.toFixed(2)}` : ''}`}
-                  className={`relative h-14 pl-5 pr-3 border-b border-st-border/60 flex items-center gap-2.5 cursor-pointer text-xs ${
-                    isSel ? 'bg-st-control text-st-text shadow-[inset_0_0_0_1px_var(--color-acc)]' : 'text-st-muted hover:bg-st-sunken'
+                  className={`obj-row relative pl-4 pr-2.5 py-2 border-b border-st-bg/70 cursor-pointer text-xs text-st-text2 ${
+                    isSel ? 'is-sel text-st-text shadow-[inset_0_0_0_2px_var(--color-acc)]' : ''
                   } ${isHidden ? 'opacity-50' : ''}`}
+                  style={{ '--row-c': classColor(b.class) } as React.CSSProperties}
                 >
                   <span className="absolute left-0 top-0 bottom-0 w-1.5" style={{ background: classColor(b.class) }} />
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-baseline gap-2">
-                      <span className="text-[13px] text-st-faint tabular-nums">#{idx + 1}</span>
-                      <span className={`truncate uppercase text-[14px] tracking-wide text-st-text ${isSel ? 'font-semibold' : 'font-medium'}`}>{classLabel(b.class)}</span>
+                  <div className="flex items-center gap-2">
+                    <div className="w-[74px] shrink-0 leading-tight">
+                      <div className="text-[13px] text-st-text tabular-nums font-semibold">{idx + 1}</div>
+                      <div className="text-[10px] text-st-text2">{b.track_id ? t('cuboid track', 'cuboid track') : t('cuboid shape', 'cuboid đơn')}</div>
                     </div>
-                    <div className="text-xs text-st-faint tabular-nums mt-0.5">
-                      {pointCounts.get(b.id) ?? 0} {t('pts', 'điểm')} · {Math.hypot(b.cx, b.cy).toFixed(1)} m
-                    </div>
+                    {/* class picker on the bar itself, as in CVAT */}
+                    <select
+                      value={b.class}
+                      disabled={isLocked}
+                      onClick={stop}
+                      onChange={(e) => updateBox({ ...b, class: e.target.value })}
+                      aria-label={t('Label', 'Nhãn')}
+                      className="flex-1 min-w-0 h-8 px-2 rounded-sm bg-st-bg/85 border border-st-border text-[13px] text-st-text cursor-pointer focus-visible:outline focus-visible:outline-1 focus-visible:outline-acc"
+                    >
+                      {(labelClasses.includes(b.class) ? labelClasses : [b.class, ...labelClasses]).map((c) => (
+                        <option key={c} value={c}>
+                          {classLabel(c)}
+                        </option>
+                      ))}
+                    </select>
+                    <button onClick={toggle(setHidden)} className="p-1 rounded-sm hover:bg-st-hover hover:text-st-text cursor-pointer" aria-label={t('Show or hide', 'Hiện hoặc ẩn')}>
+                      {isHidden ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                    <button onClick={toggle(setLocked)} className="p-1 rounded-sm hover:bg-st-hover hover:text-st-text cursor-pointer" aria-label={t('Lock', 'Khoá')}>
+                      {isLocked ? <Lock className="w-4 h-4 text-warn" /> : <Unlock className="w-4 h-4" />}
+                    </button>
                   </div>
-                  {b.outside && (
-                    <span className="text-[11px] px-1 rounded-xs border border-st-border text-st-faint" title={t('Outside the frame', 'Nằm ngoài frame')}>
-                      OUT
+                  <div className="mt-1 flex items-center gap-1.5 text-[11px] text-st-text2 tabular-nums">
+                    <span className="flex-1 min-w-0 truncate">
+                      {pointCounts.get(b.id) ?? 0} {t('pts', 'điểm')} · {Math.hypot(b.cx, b.cy).toFixed(1)} m
                     </span>
+                    {b.outside && (
+                      <span className="px-1 rounded-xs bg-st-bg/80 border border-st-border text-st-faint" title={t('Outside the frame', 'Nằm ngoài frame')}>
+                        OUT
+                      </span>
+                    )}
+                    {b.occluded && (
+                      <span className="px-1 rounded-xs bg-st-bg/80 border border-warn/50 text-warn" title={t('Occluded', 'Bị che')}>
+                        OCC
+                      </span>
+                    )}
+                    {conflictMap.has(b.id) && (
+                      <span className="px-1 rounded-xs bg-st-bg/80 border border-red-400/70 text-red-300" title={conflictText(conflictMap.get(b.id)!)}>
+                        {t('CONFLICT', 'XUNG ĐỘT')}
+                      </span>
+                    )}
+                  </div>
+                  {/* Details of the selected cuboid: size, position, heading (CVAT "Details") */}
+                  {isSel && (
+                    <div className="mt-2 pt-2 border-t border-st-bg/60 space-y-1.5" onClick={stop}>
+                      <div className="text-[11px] text-st-text2">{t('Size (m)', 'Kích thước (m)')}</div>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {field('dx', 'L')}
+                        {field('dy', 'W')}
+                        {field('dz', 'H')}
+                      </div>
+                      <div className="text-[11px] text-st-text2">{t('Position (m) and heading (°)', 'Vị trí (m) và hướng (°)')}</div>
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {field('cx', 'X')}
+                        {field('cy', 'Y')}
+                        {field('cz', 'Z')}
+                        {field('yaw', '∠')}
+                      </div>
+                      {conflictMap.has(b.id) && <div className="text-[11px] text-red-300 leading-snug">{conflictText(conflictMap.get(b.id)!)}</div>}
+                    </div>
                   )}
-                  {b.occluded && (
-                    <span className="text-[11px] px-1 rounded-xs border border-warn/50 text-warn" title={t('Occluded', 'Bị che')}>
-                      OCC
-                    </span>
-                  )}
-                  <button onClick={toggle(setHidden)} className="p-1 rounded-sm hover:bg-st-hover hover:text-st-text cursor-pointer">
-                    {isHidden ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                  <button onClick={toggle(setLocked)} className="p-1 rounded-sm hover:bg-st-hover hover:text-st-text cursor-pointer">
-                    {isLocked ? <Lock className="w-4 h-4 text-warn" /> : <Unlock className="w-4 h-4" />}
-                  </button>
                 </div>
               );
             })}
@@ -1485,7 +1750,7 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
                 ))}
               </div>
               {/* Rare actions as one row of icons, the name and key in the tooltip */}
-              <div className="grid grid-cols-4 gap-1">
+              <div className="grid grid-cols-6 gap-1">
                 <button className={`${actBtn} justify-center`} onClick={flipHeading} title={t('Flip heading (R)', 'Đảo hướng (R)')} aria-label={t('Flip heading', 'Đảo hướng')} disabled={locked.has(selected.id)}>
                   <ArrowLeftRight className="w-4 h-4" />
                 </button>
@@ -1494,6 +1759,18 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
                 </button>
                 <button className={`${actBtn} justify-center`} onClick={duplicateSelected} title={t('Duplicate (Ctrl+D)', 'Nhân bản (Ctrl+D)')} aria-label={t('Duplicate', 'Nhân bản')}>
                   <Copy className="w-4 h-4" />
+                </button>
+                <button
+                  className={`${actBtn} justify-center`}
+                  onClick={copySelected}
+                  disabled={copying}
+                  title={t('Copy with its points (Ctrl+C) — saved to the Object Bank', 'Copy kèm điểm (Ctrl+C) — lưu vào Object Bank')}
+                  aria-label={t('Copy with points', 'Copy kèm điểm')}
+                >
+                  <ClipboardCopy className="w-4 h-4" />
+                </button>
+                <button className={`${actBtn} justify-center`} onClick={pasteClip} title={t('Paste cuboid + points (Ctrl+V), on any frame', 'Dán cuboid + điểm (Ctrl+V), ở frame bất kỳ')} aria-label={t('Paste', 'Dán')}>
+                  <ClipboardPaste className="w-4 h-4" />
                 </button>
                 <button className={`${actBtn} justify-center text-red-400`} onClick={deleteSelected} title={t('Delete (Del)', 'Xoá (Del)')} aria-label={t('Delete', 'Xoá')}>
                   <Trash2 className="w-4 h-4" />
@@ -1582,7 +1859,7 @@ const TrackPanel: React.FC<{
   box: Box3D;
   frameIndex: number;
   frameCount: number;
-  span: { start: number; end: number; keys: number[] } | null;
+  span: { start: number; end: number; keys: number[]; hits?: number[] } | null;
   speed?: number;
   t: (en: string, vi: string) => string;
   onGoto: (i: number) => void;
@@ -1645,6 +1922,18 @@ const TrackPanel: React.FC<{
           ▶
         </button>
       </div>
+      {!!span.hits?.length && (
+        <button
+          className="w-full text-left text-xs text-red-400 leading-snug cursor-pointer hover:underline"
+          onClick={() => onGoto(span.hits!.find((h) => h !== frameIndex) ?? span.hits![0])}
+          title={t('Go to the first colliding frame', 'Tới frame va chạm đầu tiên')}
+        >
+          {t(
+            `Collides with another cuboid on ${span.hits.length} frame(s): ${span.hits.slice(0, 6).map((h) => h + 1).join(', ')}${span.hits.length > 6 ? '…' : ''}`,
+            `Va chạm cuboid khác ở ${span.hits.length} frame: ${span.hits.slice(0, 6).map((h) => h + 1).join(', ')}${span.hits.length > 6 ? '…' : ''}`,
+          )}
+        </button>
+      )}
     </div>
   );
 };

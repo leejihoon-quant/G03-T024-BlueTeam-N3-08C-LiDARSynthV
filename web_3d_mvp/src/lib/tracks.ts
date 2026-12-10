@@ -7,7 +7,7 @@
  * the track ends (the end of the sequence, or the frame where the annotator deleted it).
  */
 import type { Box3D } from '../types';
-import { normalizeYaw } from './geometry';
+import { bevOverlap, normalizeYaw, overlapsEgo } from './geometry';
 
 type Store = Record<string, Box3D[]>;
 
@@ -191,6 +191,20 @@ export function trackSpan(store: Store, order: string[], trackId: string): { sta
 }
 
 /**
+ * Frames (indices into `order`) where a track's cuboid physically collides: it overlaps another cuboid in bird's-eye
+ * view, or the ego vehicle. Interpolated and held poses are checked too, not only the keyframes.
+ */
+export function trackCollisions(store: Store, order: string[], trackId: string): number[] {
+  const hits: number[] = [];
+  order.forEach((fid, i) => {
+    const list = store[fid] ?? [];
+    const b = list.find((x) => x.track_id === trackId);
+    if (b && (overlapsEgo(b, 0) || list.some((o) => o !== b && bevOverlap(o, b, 0)))) hits.push(i);
+  });
+  return hits;
+}
+
+/**
  * Make a track run exactly from frame `start` to frame `end` (indices into `order`), like setting a CVAT track's
  * first frame and marking it "outside" after the last: keyframes outside the range are dropped, the pose at each
  * new end is pinned as a keyframe (held from the nearest keyframe when the range grows), and the frames in
@@ -234,22 +248,22 @@ export function trackSpeeds(store: Store, order: string[], idx: number, poses: P
   const here = store[order[idx]] ?? [];
   here.forEach((b) => {
     if (!b.track_id) return;
-    const at = (i: number) => {
-      if (i < 0 || i >= order.length) return null;
-      const x = (store[order[i]] ?? []).find((y) => y.track_id === b.track_id);
-      if (!x) return null;
-      const p = poses[order[i]];
-      return p ? toWorld(x, p) : x;
-    };
-    const a = at(idx - 1) ?? at(idx);
-    const c = at(idx + 1) ?? at(idx);
-    const ia = at(idx - 1) ? idx - 1 : idx;
-    const ic = at(idx + 1) ? idx + 1 : idx;
-    if (!a || !c || ia === ic) return;
+    const box = (i: number) => (i < 0 || i >= order.length ? null : (store[order[i]] ?? []).find((y) => y.track_id === b.track_id) ?? null);
+    const ia = box(idx - 1) ? idx - 1 : idx;
+    const ic = box(idx + 1) ? idx + 1 : idx;
+    if (ia === ic) return;
+    // Both ends in the world frame, or both in the sensor frame: never one of each (that mixes ego motion in).
+    const pa = poses[order[ia]];
+    const pc = poses[order[ic]];
+    const world = !!pa && !!pc;
+    const a = world ? toWorld(box(ia)!, pa!) : box(ia)!;
+    const c = world ? toWorld(box(ic)!, pc!) : box(ic)!;
     const ta = times[ia];
     const tc = times[ic];
     const span = ta !== undefined && tc !== undefined && tc > ta ? tc - ta : (ic - ia) * dt;
-    out[b.track_id] = Math.hypot(c.cx - a.cx, c.cy - a.cy) / span;
+    const v = Math.hypot(c.cx - a.cx, c.cy - a.cy) / span;
+    // above ~200 km/h the frames do not belong together (missing timestamps or poses): no speed rather than a wrong one
+    if (v <= 55) out[b.track_id] = v;
   });
   return out;
 }

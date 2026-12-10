@@ -202,7 +202,18 @@ html[lang='vi'] .font-editorial {
   0%, 100% { opacity: 0.2; }
   50% { opacity: 1; }
 }
+/* Loader mark: the logo's layers light up top to bottom, then fade, on a loop */
+.studio-loader .sl-layer {
+  animation: slCascade 1.5s ease-in-out infinite;
+}
+.studio-loader .sl-l2 { animation-delay: 0.18s; }
+.studio-loader .sl-l3 { animation-delay: 0.36s; }
+@keyframes slCascade {
+  0%, 100% { opacity: 0.18; }
+  35%, 55% { opacity: 1; }
+}
 @media (prefers-reduced-motion: reduce) {
+  .studio-loader .sl-layer { animation: none; opacity: 1; }
   .studio-loader,
   .studio-loader .sl-skel,
   .studio-loader .sl-car,
@@ -255,3 +266,14 @@ html[lang='vi'] .font-editorial {
   outline-offset: 2px;
 }
 
+
+/* Object list (CVAT-style): the whole row carries its label's colour, the selected row a stronger tint. */
+.obj-row {
+  background: color-mix(in srgb, var(--row-c) 20%, var(--color-st-panel));
+}
+.obj-row:hover {
+  background: color-mix(in srgb, var(--row-c) 30%, var(--color-st-panel));
+}
+.obj-row.is-sel {
+  background: color-mix(in srgb, var(--row-c) 40%, var(--color-st-panel));
+}
