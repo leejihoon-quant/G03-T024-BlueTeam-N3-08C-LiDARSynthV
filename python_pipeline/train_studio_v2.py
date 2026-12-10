@@ -30,7 +30,6 @@ import os
 import random
 import sys
 import time
-from multiprocessing import Pool
 from pathlib import Path
 from typing import Dict, List
 
@@ -107,19 +106,22 @@ def build_bank(nusc: FastNuScenes, tokens: List[str]) -> None:
 _G: Dict = {}
 
 
-def _init_gen(root: str, alpha_scale: float):
-    _G["nusc"] = FastNuScenes(Path(root), version="v1.0-trainval")
+def _init_gen(alpha_scale: float, work: str):
+    # Workers never load the nuScenes metadata (~7 GB): the parent hands them the .bin path and the boxes.
+    global WORK, FRAMES
+    WORK, FRAMES = Path(work), Path(work) / "frames"
     _G["bank"] = S.StudioBank(WORK / "bank_v2.npz", WORK / "bank_v2.json")
     _G["alpha"] = alpha_scale
 
 
 def _gen_one(job):
-    i, tok = job
+    i, path, boxes = job
     stats = []
-    res = _G["nusc"].load_lidar_and_boxes(tok, T.VN_CLASS_MAP, max_xy=47.5)
-    if res is None:
+    if path is None:
         return stats
-    pts, boxes = res
+    raw = np.fromfile(path, dtype=np.float32).reshape(-1, 5)
+    pts = raw[:, :4].copy()
+    pts[:, 3] = np.clip(pts[:, 3] / 255.0, 0.0, 1.0)
     for v in range(VARIANTS):
         f = FRAMES / f"{i:05d}_{v}.npz"
         if f.exists():
@@ -145,16 +147,25 @@ def _gen_one(job):
     return stats
 
 
-def generate(root: Path, tokens: List[str], alpha_scale: float) -> None:
+def generate(root: Path, tokens: List[str], alpha_scale: float, nusc_parent=None) -> None:
     FRAMES.mkdir(parents=True, exist_ok=True)
     done = WORK / "gen_report.json"
     if done.exists():
         print("[gen] exists, skipping", flush=True)
         return
     t0 = time.time()
-    jobs = list(enumerate(tokens))
+    nusc = nusc_parent if nusc_parent is not None else FastNuScenes(root, version="v1.0-trainval")
+    jobs = []
+    for i, tok in enumerate(tokens):
+        if all((FRAMES / f"{i:05d}_{v}.npz").exists() for v in range(VARIANTS)):
+            continue
+        res = nusc.load_lidar_and_boxes(tok, T.VN_CLASS_MAP, max_xy=47.5)
+        sd = nusc.sample_lidar.get(tok)
+        jobs.append((i, str(nusc.dataroot / sd["filename"]) if res is not None and sd else None, res[1] if res else []))
+    print(f"[gen] {len(jobs)} frames to generate", flush=True)
     allst = []
-    with Pool(os.cpu_count() or 2, initializer=_init_gen, initargs=(str(root), alpha_scale)) as pool:
+    ctx = __import__("multiprocessing").get_context("spawn")
+    with ctx.Pool(os.cpu_count() or 2, initializer=_init_gen, initargs=(alpha_scale, str(WORK))) as pool:
         for k, st in enumerate(pool.imap_unordered(_gen_one, jobs, chunksize=8)):
             allst += st
             if k % 250 == 0:
@@ -312,20 +323,25 @@ def main():
 
     T.wait_for_data_ready()
     root = T.ensure_local_ssd_cache(is_builder=False, max_train_frames=MAX_TRAIN_FRAMES, max_test_frames=400)
-    nusc = FastNuScenes(root, version="v1.0-trainval")
-    splits = json.loads((T.SUBSET_DIR / "splits.json").read_text(encoding="utf-8"))
-    train_tokens = T.collect_tokens_for_scenes(nusc, splits["train_clear"], max_frames=MAX_TRAIN_FRAMES)
     calib = {}
     cf = T.CALIB_DIR / "best_weather_params.json"
     if cf.exists():
         calib = json.loads(cf.read_text(encoding="utf-8"))
     alpha = float(calib.get("alpha_scale", 0.2))
-    print(f"[studio_v2] train frames={len(train_tokens)} alpha_scale={alpha} root={root}", flush=True)
 
-    if "bank" in stages:
-        build_bank(nusc, train_tokens)
-    if "gen" in stages:
-        generate(root, train_tokens, alpha)
+    # The nuScenes metadata takes ~7 GB of RAM: load it only for the stages that need it, one copy at a time.
+    if stages & {"bank", "gen"}:
+        nusc = FastNuScenes(root, version="v1.0-trainval")
+        splits = json.loads((T.SUBSET_DIR / "splits.json").read_text(encoding="utf-8"))
+        train_tokens = T.collect_tokens_for_scenes(nusc, splits["train_clear"], max_frames=MAX_TRAIN_FRAMES)
+        print(f"[studio_v2] train frames={len(train_tokens)} alpha_scale={alpha} root={root}", flush=True)
+        if "bank" in stages:
+            build_bank(nusc, train_tokens)
+        if "gen" in stages:
+            generate(root, train_tokens, alpha, nusc)
+        del nusc
+        import gc
+        gc.collect()
     if "train" in stages:
         T.LiDARSynthVDataset = StudioV2Dataset  # run_stage_experiment looks the class up at call time
         for s in seeds:
@@ -335,6 +351,7 @@ def main():
                 T.run_stage_experiment(exp_mode="E1", run_tag=f"E1_s{s}", seed=s, epochs=args.epochs, batch_size=16,
                                        max_train_frames=MAX_TRAIN_FRAMES)
     if "eval" in stages:
+        nusc = FastNuScenes(root, version="v1.0-trainval")
         evaluate_all(nusc, seeds, torch.device("cuda" if torch.cuda.is_available() else "cpu"))
 
 
