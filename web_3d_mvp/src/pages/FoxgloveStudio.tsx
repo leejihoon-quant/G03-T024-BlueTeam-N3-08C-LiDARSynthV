@@ -13,6 +13,8 @@ import {
   UploadCloud,
   Loader2,
   ChevronDown,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { AnnotationWorkspace } from '../components/AnnotationWorkspace';
 import { StudioLoader } from '../components/StudioLoader';
@@ -94,6 +96,13 @@ interface FoxgloveStudioProps {
 
 export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding }) => {
   const { t } = useI18n();
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    try { return localStorage.getItem('lidarsynthv.studioTheme') === 'light' ? 'light' : 'dark'; }
+    catch { return 'dark'; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem('lidarsynthv.studioTheme', theme); } catch { /* Storage can be disabled. */ }
+  }, [theme]);
   const { user, logout } = useAuth();
   const [loggingOut, setLoggingOut] = useState<boolean>(false);
   const emptyFileRef = useRef<HTMLInputElement>(null);
@@ -1003,7 +1012,7 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
   );
 
   return (
-    <div className="studio-ui h-screen w-screen flex flex-col bg-st-panel text-st-text overflow-hidden select-none">
+    <div className={`studio-ui ${theme === 'light' ? 'studio-light' : ''} h-screen w-screen flex flex-col bg-st-panel text-st-text overflow-hidden select-none`}>
       {/* Full-screen loader: deleting frames, saving new files, or loading every saved frame */}
       {deleteProgress ? (
         <StudioLoader progress={deleteProgress} mode="delete" />
@@ -1090,13 +1099,20 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
             aria-label={t('VSynthetic, back to the home page', 'VSynthetic, về trang chủ')}
             className="h-10 px-1.5 -ml-1.5 rounded-md flex items-center hover:bg-st-control cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-acc"
           >
-            <img src="/brand/vsynthetic-wordmark-dark.svg" alt="" className="h-8 w-auto shrink-0 select-none" draggable={false} />
+            <img src={`/brand/vsynthetic-wordmark-${theme === 'light' ? 'light' : 'dark'}.svg`} alt="" className="h-8 w-auto shrink-0 select-none" draggable={false} />
           </button>
           <span className="ml-0.5 translate-y-[4px] text-[11px] leading-4 text-st-muted px-1.5 py-px rounded-sm bg-st-control border border-st-border">STUDIO</span>
         </div>
 
         <div className="flex items-center gap-2">
           <LangToggle variant="studio" />
+          <button type="button" onClick={() => setTheme((v) => v === 'dark' ? 'light' : 'dark')}
+            title={theme === 'dark' ? t('Light theme', 'Giao diện sáng') : t('Dark theme', 'Giao diện tối')}
+            aria-label={theme === 'dark' ? t('Switch to light theme', 'Chuyển sang giao diện sáng') : t('Switch to dark theme', 'Chuyển sang giao diện tối')}
+            aria-pressed={theme === 'light'}
+            className="w-8 h-8 flex items-center justify-center rounded-sm border border-st-border text-st-text2 hover:bg-st-hover cursor-pointer focus-visible:outline focus-visible:outline-1 focus-visible:outline-acc">
+            {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          </button>
           <span className="h-4 w-px bg-st-border" />
           <div
             className="hidden sm:flex items-center gap-1.5 text-[13px] text-st-muted max-w-[180px]"

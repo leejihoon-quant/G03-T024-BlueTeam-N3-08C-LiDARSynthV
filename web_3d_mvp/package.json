@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "dev:web": "vite",
+    "predev:api": "npm run db:migrate:local",
     "dev:api": "node -e \"require('fs').mkdirSync('dist',{recursive:true})\" && wrangler dev --port 8787",
     "db:migrate:local": "wrangler d1 migrations apply lidarsynthv-db --local",
     "db:migrate:remote": "wrangler d1 migrations apply lidarsynthv-db --remote",

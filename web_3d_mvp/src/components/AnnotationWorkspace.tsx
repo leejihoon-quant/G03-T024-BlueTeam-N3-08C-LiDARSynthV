@@ -238,6 +238,8 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
   // Object Bank tab: the user's own custom objects (D1 + R2); the default bank is read-only.
   const [myObjects, setMyObjects] = useState<ObjectBankObject[] | null>(null);
   const [bankBusy, setBankBusy] = useState(false);
+  const [bankError, setBankError] = useState<string | null>(null);
+  const bankLoading = useRef(false);
   const columnRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     localStorage.setItem(STRIP_KEY, String(Math.round(stripH)));
@@ -664,19 +666,24 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
 
   // Object Bank: store the selected cuboid's points as a private User Object (D1 + R2).
   const refreshMyObjects = useCallback(async () => {
+    if (bankLoading.current) return;
+    bankLoading.current = true;
     setBankBusy(true);
+    setBankError(null);
     try {
       setMyObjects(await listMyObjects());
     } catch (e) {
+      setBankError((e as Error).message);
       setStatus(t(`Object Bank: ${(e as Error).message}`, `Object Bank: ${(e as Error).message}`));
     } finally {
+      bankLoading.current = false;
       setBankBusy(false);
     }
   }, [t]);
 
   useEffect(() => {
-    if (panelTab === 'bank' && myObjects === null && !bankBusy) refreshMyObjects();
-  }, [bankBusy, myObjects, panelTab, refreshMyObjects]);
+    if (panelTab === 'bank' && myObjects === null && !bankBusy && !bankError) refreshMyObjects();
+  }, [bankBusy, bankError, myObjects, panelTab, refreshMyObjects]);
 
   const deleteCustomObject = useCallback(
     async (o: ObjectBankObject) => {
@@ -1352,17 +1359,18 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
         </div>
 
         {/* Right objects / attributes panel */}
-        <aside className={`${sidebarCollapsed ? 'w-10' : 'w-80'} shrink-0 border-l border-st-border flex flex-col min-h-0`}>
-          <button type="button" onClick={() => setSidebarCollapsed((v) => !v)}
-            aria-expanded={!sidebarCollapsed} aria-controls="annotation-sidebar-content"
-            aria-label={t('Toggle sidebar', 'Thu / mở sidebar')}
-            title={t('Collapse / expand sidebar (\\)', 'Thu / mở sidebar (\\)')}
-            className="h-9 shrink-0 flex items-center justify-center gap-2 border-b border-st-border text-st-text2 hover:bg-st-hover cursor-pointer">
-            {sidebarCollapsed ? <PanelRightOpen className="w-4 h-4" /> : <PanelRightClose className="w-4 h-4" />}
-            {!sidebarCollapsed && <span className="text-xs">{t('Collapse sidebar', 'Thu gọn sidebar')} · \\</span>}
-          </button>
+        <aside className={`relative ${sidebarCollapsed ? 'w-10' : 'w-80'} shrink-0 border-l border-st-border flex flex-col min-h-0`}>
+          <div className="absolute right-1 top-1.5 z-20">
+            <button type="button" onClick={() => setSidebarCollapsed((v) => !v)}
+              aria-expanded={!sidebarCollapsed} aria-controls="annotation-sidebar-content"
+              aria-label={t('Toggle sidebar', 'Thu / mở sidebar')}
+              title={t('Collapse / expand sidebar (\\)', 'Thu / mở sidebar (\\)')}
+              className="w-8 h-8 flex items-center justify-center rounded-sm text-st-muted hover:text-st-text hover:bg-st-hover cursor-pointer focus-visible:outline focus-visible:outline-1 focus-visible:outline-acc">
+              {sidebarCollapsed ? <PanelRightOpen className="w-4 h-4" /> : <PanelRightClose className="w-4 h-4" />}
+            </button>
+          </div>
           <div id="annotation-sidebar-content" className={`${sidebarCollapsed ? 'hidden' : 'flex'} flex-col flex-1 min-h-0`}>
-          <div className="h-11 shrink-0 border-b border-st-border grid grid-cols-3 text-[13px]">
+          <div className="h-11 shrink-0 pr-10 border-b border-st-border grid grid-cols-3 text-[13px]">
             {(
               [
                 ['objects', `${t('Objects', 'Object')} (${annotations.length})`],
@@ -1431,7 +1439,13 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
                       : t('Select a cuboid to add it', 'Chọn một cuboid để thêm')}
                 </button>
               </div>
-              {myObjects?.length === 0 && (
+              {bankError && (
+                <div role="alert" className="p-3 text-red-400 leading-relaxed">
+                  {t('Could not load your objects', 'Không tải được object của bạn')}: {bankError}.{' '}
+                  {t('Use Refresh to try again.', 'Bấm Tải lại để thử lại.')}
+                </div>
+              )}
+              {myObjects?.length === 0 && !bankError && (
                 <div className="p-3 text-st-faint leading-relaxed">
                   {t(
                     'No custom objects yet. Select a labelled cuboid and add it: its points are stored privately in your bank.',

@@ -20,11 +20,38 @@
   --color-st-faint: #878d96;
 }
 
-/* canvas areas keep the same accents (kept as a hook in case the chrome changes again) */
-.st-dark {
+/* Light studio chrome; annotation canvases keep their dark palette. */
+.studio-light {
+  color-scheme: light;
+  --color-acc: #176c83;
+  --color-acc-fill: #1e7088;
+  --color-acc-fill-hi: #195f74;
+  --color-ok: #24754a;
+  --color-warn: #916009;
+  --color-st-bg: #f5f7f9;
+  --color-st-panel: #ffffff;
+  --color-st-sunken: #edf2f5;
+  --color-st-control: #e8eef2;
+  --color-st-hover: #dce6ed;
+  --color-st-border: #c5d0d8;
+  --color-st-text: #182630;
+  --color-st-text2: #344b5a;
+  --color-st-muted: #526775;
+  --color-st-faint: #647582;
 }
 
 .st-dark {
+  color-scheme: dark;
+  --color-st-bg: #0e1214;
+  --color-st-panel: #121619;
+  --color-st-sunken: #171c20;
+  --color-st-control: #21272a;
+  --color-st-hover: #2a3135;
+  --color-st-border: #343a3f;
+  --color-st-text: #e6eaee;
+  --color-st-text2: #c1c7cd;
+  --color-st-muted: #a2a9b0;
+  --color-st-faint: #878d96;
   --color-acc: #62b6cc;
   --color-acc-fill: #1e7088;
   --color-acc-fill-hi: #24829d;
@@ -124,10 +151,10 @@ html[lang='vi'] .font-editorial {
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #121619;
+  background: var(--color-st-panel);
 }
 ::-webkit-scrollbar-thumb {
-  background: #343a3f;
+  background: var(--color-st-border);
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
