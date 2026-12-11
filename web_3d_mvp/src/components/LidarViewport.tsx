@@ -9,7 +9,7 @@ import type {
   PhysicsControls,
   StudioTool,
 } from '../types';
-import { EGO_BOX, boxContains, classColor, getGround, matchDetections } from '../lib/geometry';
+import { EGO_BOX, classColor, getGround, matchDetections } from '../lib/geometry';
 import { buildCloud, DEFAULT_WEATHER, type CloudStats, type WeatherSim } from '../lib/weather';
 
 export interface CameraSyncState {
@@ -33,8 +33,7 @@ interface LidarViewportProps {
   /** Insert tool: draw the target range as a ring on the ground (m). */
   rangeRing?: number | null;
   colorMode: ColorMode;
-  /** Paint the points inside each annotation cuboid in its label's colour (annotate view). */
-  labelTint?: boolean;
+  appearance?: { colorBy: 'label' | 'instance' | 'group'; opacity: number; selectedOpacity: number; borders: boolean; orientation: boolean };
   detectorView: DetectorView;
   cameraPreset: CameraPreset;
   pointSize: number;
@@ -98,7 +97,7 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
   sprayBoxes,
   rangeRing = null,
   colorMode,
-  labelTint = false,
+  appearance,
   detectorView,
   cameraPreset,
   pointSize,
@@ -127,9 +126,7 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
   const pointsGroupRef = useRef<THREE.Group | null>(null);
-  /** Colours of the current cloud before any label tint, and a counter bumped whenever the cloud is rebuilt. */
-  const baseColorsRef = useRef<Float32Array | null>(null);
-  const [cloudVer, setCloudVer] = useState(0);
+
   const boxesGroupRef = useRef<THREE.Group | null>(null);
   const overlayGroupRef = useRef<THREE.Group | null>(null);
 
@@ -703,46 +700,10 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
       opacity: 0.94,
     });
     group.add(new THREE.Points(geom, mat));
-    baseColorsRef.current = colors.slice();
-    setCloudVer((v) => v + 1);
     onPointCountChange?.(stats.kept + stats.inserted + stats.backscatter + stats.spray);
     onStatsRef.current?.(stats);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pointsBuffer, extraBoxes, sprayBoxes, gtBoxes, colorMode, pointSize, simKey, showEgoPoints, onPointCountChange]);
-
-  // Label tint: points inside a visible annotation cuboid take its label's colour. Only the colour buffer is
-  // rewritten (no re-simulation), from the untinted copy, so dragging a box stays cheap.
-  useEffect(() => {
-    const pts = pointsGroupRef.current?.children[0] as THREE.Points | undefined;
-    const base = baseColorsRef.current;
-    if (!pts || !base) return;
-    const attr = pts.geometry.getAttribute('color') as THREE.BufferAttribute;
-    const col = attr.array as Float32Array;
-    if (col.length !== base.length) return;
-    col.set(base);
-    const boxes = labelTint ? (annotations ?? []).filter((b) => !hiddenIds?.has(b.id)) : [];
-    if (boxes.length) {
-      const pos = pts.geometry.getAttribute('position').array as Float32Array;
-      const tints = boxes.map((b) => {
-        const c = new THREE.Color(classColor(b.class));
-        return { b, r: Math.hypot(b.dx, b.dy) / 2 + 0.1, rgb: [c.r, c.g, c.b] };
-      });
-      for (let k = 0; k < pos.length; k += 3) {
-        const x = pos[k];
-        const y = -pos[k + 2];
-        const z = pos[k + 1];
-        for (const tt of tints) {
-          if (Math.abs(x - tt.b.cx) > tt.r || Math.abs(y - tt.b.cy) > tt.r) continue;
-          if (!boxContains(tt.b, x, y, z, 0.05)) continue;
-          col[k] = tt.rgb[0];
-          col[k + 1] = tt.rgb[1];
-          col[k + 2] = tt.rgb[2];
-          break;
-        }
-      }
-    }
-    attr.needsUpdate = true;
-  }, [annotations, hiddenIds, labelTint, cloudVer]);
 
   // 3D bounding boxes
   useEffect(() => {
@@ -759,6 +720,10 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
     }
 
     const addBox = (box: Box3D, color: number, opts: { fill?: number; pickId?: string; selected?: boolean } = {}) => {
+      if (appearance && opts.pickId && appearance.colorBy !== 'label') {
+        const key = appearance.colorBy === 'group' ? (box.track_id ?? box.class) : box.id;
+        color = hexOf(classColor(`appearance:${key}`));
+      }
       const boxGeom = new THREE.BoxGeometry(box.dx, box.dz, box.dy);
       const edge = new THREE.LineSegments(
         new THREE.EdgesGeometry(boxGeom),
@@ -768,6 +733,7 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
       );
       if (box.occluded) edge.computeLineDistances();
       edge.renderOrder = 2;
+      edge.visible = appearance?.borders ?? true;
       // A second pass reveals only edge fragments hidden by depth-writing scene geometry.
       // Point clouds occlude at their rendered points; no solid surfaces are inferred between them.
       const hiddenEdge = new THREE.LineSegments(
@@ -784,12 +750,13 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
       );
       hiddenEdge.computeLineDistances();
       hiddenEdge.renderOrder = 3;
+      hiddenEdge.visible = appearance?.borders ?? true;
       const fill = new THREE.Mesh(
         boxGeom,
         new THREE.MeshBasicMaterial({
           color,
           transparent: true,
-          opacity: opts.selected ? 0.3 : (opts.fill ?? 0.1),
+          opacity: appearance ? (opts.selected ? appearance.selectedOpacity : appearance.opacity) : opts.selected ? 0.3 : (opts.fill ?? 0.1),
           depthWrite: false,
         }),
       );
@@ -811,9 +778,12 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
       );
       frontFace.rotation.y = Math.PI / 2;
       frontFace.position.set(box.dx / 2 + 0.005, 0, 0);
+      frontFace.visible = appearance?.orientation ?? true;
       wrapper.add(frontFace);
 
-      if (detectorView === 'annotate' || opts.selected) {
+      if (appearance?.orientation === false) {
+        // Orientation cues are hidden; the cuboid remains editable.
+      } else if (detectorView === 'annotate' || opts.selected) {
         const headLen = Math.min(0.6, Math.max(0.3, box.dx * 0.25));
         const arrow = new THREE.ArrowHelper(
           new THREE.Vector3(1, 0, 0),
@@ -898,7 +868,7 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
         m5.fp.forEach((b) => addBox(b, COLOR_FP, { selected: b.id === selectedBoxId }));
       }
     }
-  }, [gtBoxes, predE0, predE5, extraBoxes, detectorView, annotations, selectedId, hiddenIds, selectedBoxId]);
+  }, [gtBoxes, predE0, predE5, extraBoxes, detectorView, annotations, selectedId, hiddenIds, selectedBoxId, appearance]);
 
   const cursorClass =
     activeTool !== 'orbit' || cursor === 'crosshair'

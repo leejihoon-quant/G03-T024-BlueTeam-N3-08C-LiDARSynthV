@@ -224,7 +224,6 @@ export const ProjectionView: React.FC<ProjectionViewProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [box, frame, axis, scale, pan, W, H, maximized]);
 
-  const color0 = box ? classColor(box.class) : '#a2a9b0';
   useEffect(() => {
     const cv = canvasRef.current;
     if (!cv) return;
@@ -271,10 +270,8 @@ export const ProjectionView: React.FC<ProjectionViewProps> = ({
     const s0 = Math.max(dpr >= 2 ? 2 : 1, Math.round(cssR * 2 * dpr * 0.75));
     const sIn = Math.max(s0 + 1, Math.round(s0 * 1.35));
     const o0 = s0 >> 1;
-    const oIn = sIn >> 1;
     // Batched: one path per colour bucket (one fill() call each) — fast even for 100k+ points
     const paths = Array.from({ length: SHADES }, () => new Path2D());
-    const inPath = new Path2D();
     const rainPath = new Path2D();
     const sprayPath = new Path2D();
     for (let i = 0; i < cloud.m; i++) {
@@ -283,7 +280,6 @@ export const ProjectionView: React.FC<ProjectionViewProps> = ({
       if (sx < -sIn || sy < -sIn || sx > DW + sIn || sy > DH + sIn) continue;
       if (cloud.kind[i] === 1) rainPath.rect(sx - o0, sy - o0, s0, s0);
       else if (cloud.kind[i] === 2) sprayPath.rect(sx - o0, sy - o0, s0, s0);
-      else if (cloud.inside[i]) inPath.rect(sx - oIn, sy - oIn, sIn, sIn);
       else paths[cloud.shade[i]].rect(sx - o0, sy - o0, s0, s0);
     }
     paths.forEach((p, b) => {
@@ -294,9 +290,7 @@ export const ProjectionView: React.FC<ProjectionViewProps> = ({
     ctx.fill(rainPath);
     ctx.fillStyle = '#c084fc';
     ctx.fill(sprayPath);
-    ctx.fillStyle = color0;
-    ctx.fill(inPath);
-  }, [cloud, scale, pan, W, H, maximized, color0]);
+  }, [cloud, scale, pan, W, H, maximized]);
 
   const eventToUV = (e: React.PointerEvent): [number, number] => {
     const rect = svgRef.current!.getBoundingClientRect();

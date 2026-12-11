@@ -85,8 +85,6 @@ interface AnnotationWorkspaceProps {
   pointsBuffer: Float32Array | null;
   weather: WeatherSim;
   colorMode: ColorMode;
-  /** Paint the points inside each cuboid in its label's colour. */
-  labelTint?: boolean;
   pointSize: number;
   cameraPreset: CameraPreset;
   annotations: Box3D[];
@@ -170,7 +168,6 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
   pointsBuffer,
   weather,
   colorMode,
-  labelTint,
   pointSize,
   cameraPreset,
   annotations,
@@ -226,6 +223,8 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
   const [savingToBank, setSavingToBank] = useState(false);
   const [showKeys, setShowKeys] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [appearanceOpen, setAppearanceOpen] = useState(true);
+  const [appearance, setAppearance] = useState({ colorBy: 'label' as 'label' | 'instance' | 'group', opacity: 0.08, selectedOpacity: 0.3, borders: true, orientation: true });
   const [expandedObjectId, setExpandedObjectId] = useState<string | null>(null);
   // Projection views: one can be maximised over the 3D viewport; the strip height is resizable
   const [maxView, setMaxView] = useState<ProjectionAxis | null>(null);
@@ -1159,7 +1158,7 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
               sprayBoxes={sprayBoxes}
               rangeRing={tool === 'insert' ? insRange : null}
               colorMode={colorMode}
-              labelTint={labelTint}
+              appearance={appearance}
               detectorView="annotate"
               cameraPreset={cameraPreset === 'orbit' || cameraPreset === 'flythrough' ? 'ego3d' : cameraPreset}
               pointSize={pointSize}
@@ -1809,6 +1808,36 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
           </div>
 
           )}
+
+          <section className="shrink-0 border-t border-st-border bg-st-panel text-st-text">
+            <button type="button" onClick={() => setAppearanceOpen((v) => !v)} aria-expanded={appearanceOpen} aria-controls="studio-appearance"
+              className="w-full h-9 px-3 flex items-center gap-2 bg-st-control text-[13px] font-medium hover:bg-st-hover cursor-pointer">
+              {appearanceOpen ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+              {t('Appearance', 'Hiển thị')}
+            </button>
+            {appearanceOpen && <div id="studio-appearance" className="p-3 space-y-3 text-xs max-h-[40vh] overflow-y-auto">
+              <div>
+                <div className="mb-1 text-st-muted">{t('Color by', 'Tô màu theo')}</div>
+                <div role="group" aria-label={t('Color by', 'Tô màu theo')} className="flex rounded-sm overflow-hidden border border-st-border">
+                  {(['label', 'instance', 'group'] as const).map((mode) => <button key={mode} type="button" aria-pressed={appearance.colorBy === mode}
+                    title={mode === 'group' ? t('Same track shares a color; untracked objects use their label', 'Cùng track dùng chung màu; object không có track dùng nhóm nhãn') : undefined}
+                    onClick={() => setAppearance((v) => ({ ...v, colorBy: mode }))}
+                    className={`flex-1 h-8 cursor-pointer border-r last:border-r-0 border-st-border ${appearance.colorBy === mode ? 'bg-acc/15 text-acc font-medium' : 'hover:bg-st-hover'}`}>
+                    {{ label: 'Label', instance: 'Instance', group: 'Group' }[mode]}
+                  </button>)}
+                </div>
+              </div>
+              {(['opacity', 'selectedOpacity'] as const).map((key) => <label key={key} className="block space-y-1 text-st-muted">
+                <span className="flex justify-between"><span>{key === 'opacity' ? t('Opacity', 'Độ đậm box') : t('Selected opacity', 'Độ đậm box đang chọn')}</span><span>{Math.round(appearance[key] * 100)}%</span></span>
+                <input type="range" min={0} max={1} step={0.01} value={appearance[key]}
+                  onChange={(e) => setAppearance((v) => ({ ...v, [key]: Number(e.target.value) }))} className="w-full accent-[var(--color-acc)] cursor-pointer" />
+              </label>)}
+              {(['borders', 'orientation'] as const).map((key) => <label key={key} className="flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" checked={appearance[key]} onChange={(e) => setAppearance((v) => ({ ...v, [key]: e.target.checked }))} className="accent-[var(--color-acc)]" />
+                {key === 'borders' ? t('Outlined borders', 'Đường viền cuboid') : t('Cuboid orientation', 'Hướng cuboid')}
+              </label>)}
+            </div>}
+          </section>
 
           {/* Agreement with GT */}
           {evalVsGt && (

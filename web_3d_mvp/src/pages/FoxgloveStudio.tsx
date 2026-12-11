@@ -113,7 +113,6 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
 
 
   const [colorMode, setColorMode] = useState<ColorMode>('cinema');
-  const [labelTint, setLabelTint] = useState(true);
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('ego3d');
   const [pointSize, setPointSize] = useState<number>(0.16);
   const [weather, setWeather] = useState<WeatherSim>({ ...DEFAULT_WEATHER, spray: true, animateRain: true });
@@ -1282,10 +1281,6 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
                       </button>
                     ))}
                   </div>
-                  <label className="flex items-center gap-2 text-xs text-st-text2 cursor-pointer select-none">
-                    <input type="checkbox" checked={labelTint} onChange={(e) => setLabelTint(e.target.checked)} className="accent-[var(--color-acc)]" />
-                    {t('Colour points inside cuboids by label', 'Tô màu điểm trong cuboid theo nhãn')}
-                  </label>
 
                   {slider(t('Point size', 'Kích thước điểm'), pointSize, pointSize.toFixed(2), 0.08, 0.3, 0.01, setPointSize)}
                   </div>
@@ -1337,7 +1332,6 @@ export const FoxgloveStudio: React.FC<FoxgloveStudioProps> = ({ onBackLanding })
               pointsBuffer={pointsBuffer}
               weather={weather}
               colorMode={colorMode}
-              labelTint={labelTint}
               pointSize={pointSize}
               cameraPreset={cameraPreset}
               annotations={sceneAnnotations}
