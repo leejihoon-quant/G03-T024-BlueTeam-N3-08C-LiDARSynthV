@@ -469,6 +469,7 @@ export const ProjectionView: React.FC<ProjectionViewProps> = ({
             fillOpacity={0.08}
             stroke={color}
             strokeWidth={maximized ? 2 : 1.5}
+            strokeDasharray={box?.occluded ? '6 4' : undefined}
             data-handle="move"
             style={{ cursor: locked ? 'default' : 'move' }}
             onPointerDown={begin({ kind: 'move' })}

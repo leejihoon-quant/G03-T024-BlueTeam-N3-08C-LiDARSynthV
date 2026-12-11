@@ -23,8 +23,13 @@ import {
   Shuffle,
   ClipboardCopy,
   ClipboardPaste,
+  PanelRightClose,
+  PanelRightOpen,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react';
 import { LidarViewport, type PickHit } from './LidarViewport';
+import { LabelPicker } from './LabelPicker';
 import { ProjectionView, type ProjectionAxis } from './ProjectionView';
 import type { Box3D, CameraPreset, ColorMode, SceneManifest } from '../types';
 import { buildCloud, type WeatherSim } from '../lib/weather';
@@ -209,11 +214,19 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
     if (!labelClasses.includes(activeClass)) setActiveClass(labelClasses[0]);
   }, [activeClass, labelClasses]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [focus, setFocus] = useState<{ key: string; x: number; y: number; z: number; size: number } | null>(null);
+  const focusSequence = useRef(0);
+  const objectRows = useRef(new Map<string, HTMLDivElement>());
+  const requestFocus = useCallback((box: Box3D) => {
+    setFocus({ key: `${box.id}:${++focusSequence.current}`, x: box.cx, y: box.cy, z: box.cz, size: Math.hypot(box.dx, box.dy, box.dz) });
+  }, []);
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [locked, setLocked] = useState<Set<string>>(new Set());
   const [status, setStatus] = useState<string>('');
   const [savingToBank, setSavingToBank] = useState(false);
   const [showKeys, setShowKeys] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [expandedObjectId, setExpandedObjectId] = useState<string | null>(null);
   // Projection views: one can be maximised over the 3D viewport; the strip height is resizable
   const [maxView, setMaxView] = useState<ProjectionAxis | null>(null);
   const [stripH, setStripH] = useState<number>(() => {
@@ -545,6 +558,11 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
     (hit: PickHit) => {
       if (hit.kind === 'box') {
         setSelectedId(hit.id);
+        setPanelTab('objects');
+        if (hit.double) {
+          const box = annotations.find((b) => b.id === hit.id);
+          if (box) requestFocus(box);
+        }
         return;
       }
       // Draw tool: a single click on the road only deselects; a double-click creates the cuboid.
@@ -600,7 +618,7 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
       );
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [activeClass, annotations, bank, commit, drawMode, ground, insHeading, insRange, newTrackId, nextId, pointsBuffer, t, tool, trackFrom, trackTo, frameIndex, frameCount, onSetTrackRange],
+    [activeClass, annotations, bank, commit, drawMode, ground, insHeading, insRange, newTrackId, nextId, pointsBuffer, requestFocus, t, tool, trackFrom, trackTo, frameIndex, frameCount, onSetTrackRange],
   );
 
   const exportJson = useCallback(() => {
@@ -853,6 +871,11 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
       const step = e.shiftKey ? 0.5 : 0.1;
       const rot = ((e.shiftKey ? 10 : 2) * Math.PI) / 180;
       const k = e.key;
+      if (k === '\\' && !ctrl && !e.altKey) {
+        e.preventDefault();
+        setSidebarCollapsed((v) => !v);
+        return;
+      }
       if (ctrl && (k === 'z' || k === 'Z')) {
         e.preventDefault();
         if (e.shiftKey) redo();
@@ -944,7 +967,11 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
     return { tp: m.tp.length, fp: m.fp.length, fn: m.fn.length, p, r };
   }, [annotations, manifest]);
 
-  const focus = selected ? { key: selected.id, x: selected.cx, y: selected.cy, z: selected.cz } : null;
+  useEffect(() => {
+    if (selectedId && panelTab === 'objects') {
+      objectRows.current.get(selectedId)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }, [selectedId, panelTab]);
 
   const projViews: [ProjectionAxis, string][] = [
     ['top', t('Top (BEV)', 'Nhìn từ trên (BEV)')],
@@ -1325,7 +1352,16 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
         </div>
 
         {/* Right objects / attributes panel */}
-        <aside className="w-80 shrink-0 border-l border-st-border flex flex-col min-h-0">
+        <aside className={`${sidebarCollapsed ? 'w-10' : 'w-80'} shrink-0 border-l border-st-border flex flex-col min-h-0`}>
+          <button type="button" onClick={() => setSidebarCollapsed((v) => !v)}
+            aria-expanded={!sidebarCollapsed} aria-controls="annotation-sidebar-content"
+            aria-label={t('Toggle sidebar', 'Thu / mở sidebar')}
+            title={t('Collapse / expand sidebar (\\)', 'Thu / mở sidebar (\\)')}
+            className="h-9 shrink-0 flex items-center justify-center gap-2 border-b border-st-border text-st-text2 hover:bg-st-hover cursor-pointer">
+            {sidebarCollapsed ? <PanelRightOpen className="w-4 h-4" /> : <PanelRightClose className="w-4 h-4" />}
+            {!sidebarCollapsed && <span className="text-xs">{t('Collapse sidebar', 'Thu gọn sidebar')} · \\</span>}
+          </button>
+          <div id="annotation-sidebar-content" className={`${sidebarCollapsed ? 'hidden' : 'flex'} flex-col flex-1 min-h-0`}>
           <div className="h-11 shrink-0 border-b border-st-border grid grid-cols-3 text-[13px]">
             {(
               [
@@ -1512,7 +1548,13 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
               return (
                 <div
                   key={b.id}
+                  ref={(row) => { if (row) objectRows.current.set(b.id, row); else objectRows.current.delete(b.id); }}
                   onClick={() => setSelectedId(b.id)}
+                  onDoubleClick={(e) => {
+                    if ((e.target as HTMLElement).closest('button, input, select, textarea')) return;
+                    setSelectedId(b.id);
+                    requestFocus(b);
+                  }}
                   title={`${b.id} · ${SOURCE_TAG[b.source ?? 'manual'] ?? 'MAN'}${b.source === 'auto_label' && b.score != null ? ` ${b.score.toFixed(2)}` : ''}`}
                   className={`obj-row relative pl-4 pr-2.5 py-2 border-b border-st-bg/70 cursor-pointer text-xs text-st-text2 ${
                     isSel ? 'is-sel text-st-text shadow-[inset_0_0_0_2px_var(--color-acc)]' : ''
@@ -1525,21 +1567,19 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
                       <div className="text-[13px] text-st-text tabular-nums font-semibold">{idx + 1}</div>
                       <div className="text-[10px] text-st-text2">{b.track_id ? t('cuboid track', 'cuboid track') : t('cuboid shape', 'cuboid đơn')}</div>
                     </div>
+                    <button type="button"
+                      onClick={(e) => { e.stopPropagation(); setSelectedId(b.id); setExpandedObjectId((id) => id === b.id ? null : b.id); }}
+                      onDoubleClick={stop} aria-expanded={isSel && expandedObjectId === b.id}
+                      aria-controls={`object-properties-${b.id}`}
+                      aria-label={t('Expand / collapse object properties', 'Mở / thu gọn thuộc tính object')}
+                      title={t('Expand / collapse properties', 'Mở / thu gọn thuộc tính')}
+                      className="p-1 rounded-sm hover:bg-st-hover text-st-text2 cursor-pointer">
+                      {isSel && expandedObjectId === b.id ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+                    </button>
                     {/* class picker on the bar itself, as in CVAT */}
-                    <select
-                      value={b.class}
-                      disabled={isLocked}
-                      onClick={stop}
-                      onChange={(e) => updateBox({ ...b, class: e.target.value })}
-                      aria-label={t('Label', 'Nhãn')}
-                      className="flex-1 min-w-0 h-8 px-2 rounded-sm bg-st-bg/85 border border-st-border text-[13px] text-st-text cursor-pointer focus-visible:outline focus-visible:outline-1 focus-visible:outline-acc"
-                    >
-                      {(labelClasses.includes(b.class) ? labelClasses : [b.class, ...labelClasses]).map((c) => (
-                        <option key={c} value={c}>
-                          {classLabel(c)}
-                        </option>
-                      ))}
-                    </select>
+                    <LabelPicker value={b.class} labels={labelClasses} label={classLabel}
+                      disabled={isLocked} ariaLabel={t('Label', 'Nhãn')}
+                      onChange={(c) => updateBox({ ...b, class: c })} />
                     <button onClick={toggle(setHidden)} className="p-1 rounded-sm hover:bg-st-hover hover:text-st-text cursor-pointer" aria-label={t('Show or hide', 'Hiện hoặc ẩn')}>
                       {isHidden ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
@@ -1568,7 +1608,7 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
                     )}
                   </div>
                   {/* Details of the selected cuboid: size, position, heading (CVAT "Details") */}
-                  {isSel && (
+                  {isSel && expandedObjectId === b.id && (
                     <div className="mt-2 pt-2 border-t border-st-bg/60 space-y-1.5" onClick={stop}>
                       <div className="text-[11px] text-st-text2">{t('Size (m)', 'Kích thước (m)')}</div>
                       <div className="grid grid-cols-3 gap-1.5">
@@ -1586,41 +1626,8 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
                       {conflictMap.has(b.id) && <div className="text-[11px] text-red-300 leading-snug">{conflictText(conflictMap.get(b.id)!)}</div>}
                     </div>
                   )}
-                </div>
-              );
-            })}
-          </div>
-
-          )}
-
-          {/* Properties dock: always at the bottom of the Objects tab; a frame summary until a cuboid is selected */}
-          {panelTab === 'objects' && !selected && (
-            <div className="shrink-0 h-[42%] overflow-y-auto border-t border-st-border p-3 space-y-3">
-              <div className="text-xs text-st-muted">{t('Properties', 'Thuộc tính')}</div>
-              <div className="flex items-center gap-2 text-[13px] text-st-faint">
-                <MousePointer2 className="w-4 h-4 shrink-0" />
-                {t('Select a cuboid to edit its label and attributes', 'Chọn một cuboid để sửa label và thuộc tính')}
-              </div>
-              {annotations.length > 0 && (
-                <div className="pt-1 space-y-1.5">
-                  <div className="text-xs text-st-muted">{t('In this frame', 'Trong frame này')}</div>
-                  {Object.entries(
-                    annotations.reduce<Record<string, number>>((m, b) => ((m[b.class] = (m[b.class] ?? 0) + 1), m), {}),
-                  )
-                    .sort((a, b) => b[1] - a[1])
-                    .map(([c, n]) => (
-                      <div key={c} className="flex items-center gap-2.5 text-[13px]">
-                        <span className="w-2.5 h-2.5 rounded-xs shrink-0" style={{ background: classColor(c) }} />
-                        <span className="flex-1 uppercase tracking-wide text-st-text2">{classLabel(c)}</span>
-                        <span className="tabular-nums text-st-muted">{n}</span>
-                      </div>
-                    ))}
-                </div>
-              )}
-            </div>
-          )}
-          {panelTab === 'objects' && selected && (
-            <div className="shrink-0 h-[42%] overflow-y-auto border-t border-st-border p-3 space-y-3">
+          {isSel && expandedObjectId === b.id && selected && (
+            <div id={`object-properties-${b.id}`} className="mt-2 border-t border-st-border pt-3 space-y-3" onClick={stop} onDoubleClick={stop}>
               <div className="flex items-center justify-between">
                 <span className="text-xs text-st-muted">
                   {t('Attributes', 'Thuộc tính')} · {selected.id}
@@ -1628,23 +1635,6 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
                 <span className="text-xs text-acc">
                   {pointCounts.get(selected.id) ?? 0} {t('pts inside', 'điểm bên trong')}
                 </span>
-              </div>
-              <select
-                value={selected.class}
-                onChange={(e) => setClass(e.target.value)}
-                className="w-full bg-st-panel border border-st-border rounded-sm text-[13px] text-st-text px-2 h-9"
-              >
-                {/* an imported box may carry a class that is not in the dataset list: keep it selectable */}
-                {(labelClasses.includes(selected.class) ? labelClasses : [...labelClasses, selected.class]).map((c) => (
-                  <option key={c} value={c}>
-                    {classLabel(c)}
-                  </option>
-                ))}
-              </select>
-              {/* Size and range only: position and heading are edited by dragging in the 3D and side views, not by typing */}
-              <div className="text-xs text-st-muted">
-                {selected.dx.toFixed(1)} × {selected.dy.toFixed(1)} × {selected.dz.toFixed(1)} m,{' '}
-                {Math.hypot(selected.cx, selected.cy).toFixed(1)} m {t('away', 'từ xe')}
               </div>
               {/* Custom attributes of this label (CVAT-style) */}
               {(() => {
@@ -1799,6 +1789,12 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
               )}
             </div>
           )}
+                </div>
+              );
+            })}
+          </div>
+
+          )}
 
           {/* Agreement with GT */}
           {evalVsGt && (
@@ -1815,6 +1811,7 @@ export const AnnotationWorkspace: React.FC<AnnotationWorkspaceProps> = ({
               </div>
             </div>
           )}
+          </div>
         </aside>
       </div>
     </div>

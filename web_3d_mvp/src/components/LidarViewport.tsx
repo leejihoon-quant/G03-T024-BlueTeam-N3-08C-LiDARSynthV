@@ -58,7 +58,7 @@ interface LidarViewportProps {
   selectedId?: string | null;
   hiddenIds?: Set<string>;
   onPick?: (hit: PickHit) => void;
-  focus?: { key: string; x: number; y: number; z: number } | null;
+  focus?: { key: string; x: number; y: number; z: number; size?: number } | null;
   onStats?: (stats: CloudStats) => void;
   cursor?: 'grab' | 'crosshair';
 }
@@ -627,7 +627,7 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
     }
   }, [cameraPreset]);
 
-  // Focus camera on a selected object (keeps the current viewing offset)
+  // Centre and frame the selected cuboid, keeping the user's viewing direction.
   const focusKey = focus?.key;
   useEffect(() => {
     const cam = cameraRef.current;
@@ -635,7 +635,11 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
     if (!focus || !cam || !ctrl || presetRef.current === 'orbit' || presetRef.current === 'flythrough') return;
     const [tx, ty, tz] = lidarToThree(focus.x, focus.y, focus.z);
     const offset = cam.position.clone().sub(ctrl.target);
-    if (offset.length() > 30) offset.setLength(18);
+    if (offset.lengthSq() < 1e-6) offset.set(-1, 0.8, 1);
+    const halfFov = THREE.MathUtils.degToRad(cam.fov / 2);
+    const limitingHalfFov = Math.atan(Math.tan(halfFov) * Math.min(1, cam.aspect));
+    const radius = Math.max(1, (focus.size ?? 5) / 2);
+    offset.setLength(Math.max(6, radius / Math.sin(limitingHalfFov) * 1.35));
     ctrl.target.set(tx, ty, tz);
     cam.position.set(tx + offset.x, ty + offset.y, tz + offset.z);
     ctrl.update();
@@ -758,8 +762,28 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
       const boxGeom = new THREE.BoxGeometry(box.dx, box.dz, box.dy);
       const edge = new THREE.LineSegments(
         new THREE.EdgesGeometry(boxGeom),
-        new THREE.LineBasicMaterial({ color: opts.selected ? 0xffffff : color }),
+        box.occluded
+          ? new THREE.LineDashedMaterial({ color: opts.selected ? 0xffffff : color, dashSize: 0.3, gapSize: 0.2, depthWrite: false, transparent: true })
+          : new THREE.LineBasicMaterial({ color: opts.selected ? 0xffffff : color, depthWrite: false, transparent: true }),
       );
+      if (box.occluded) edge.computeLineDistances();
+      edge.renderOrder = 2;
+      // A second pass reveals only edge fragments hidden by depth-writing scene geometry.
+      // Point clouds occlude at their rendered points; no solid surfaces are inferred between them.
+      const hiddenEdge = new THREE.LineSegments(
+        new THREE.EdgesGeometry(boxGeom),
+        new THREE.LineDashedMaterial({
+          color: opts.selected ? 0xffffff : color,
+          dashSize: 0.3,
+          gapSize: 0.2,
+          depthFunc: THREE.GreaterDepth,
+          depthWrite: false,
+          transparent: true,
+          opacity: 0.65,
+        }),
+      );
+      hiddenEdge.computeLineDistances();
+      hiddenEdge.renderOrder = 3;
       const fill = new THREE.Mesh(
         boxGeom,
         new THREE.MeshBasicMaterial({
@@ -770,7 +794,7 @@ export const LidarViewport: React.FC<LidarViewportProps> = ({
         }),
       );
       const wrapper = new THREE.Group();
-      wrapper.add(edge, fill);
+      wrapper.add(edge, hiddenEdge, fill);
 
       // CVAT-style orientation cue: shaded front face + heading arrow on the roof.
       // Box-local frame: +x = heading (front), y = up, z = right side.
