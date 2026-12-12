@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { LandingPage } from './pages/LandingPage';
 import { FoxgloveStudio } from './pages/FoxgloveStudio';
-import { LaunchVideoPlayer } from './components/LaunchVideoPlayer';
+import { FilmPlayer } from './components/FilmPlayer';
 import { AuthScreen } from './components/AuthScreen';
 import { useAuth } from './auth';
 import type { AppRoute } from './types';
@@ -72,13 +72,7 @@ export const App: React.FC = () => {
   }, [route, authStatus, navigate]);
 
   if (route === 'video') {
-    return (
-      <LaunchVideoPlayer
-        embedded={false}
-        onExit={() => navigate('landing')}
-        onLaunchStudio={openStudio}
-      />
-    );
+    return <FilmPlayer onExit={() => navigate('landing')} onLaunchStudio={openStudio} />;
   }
 
   if (route === 'studio' || route === 'login' || route === 'register') {

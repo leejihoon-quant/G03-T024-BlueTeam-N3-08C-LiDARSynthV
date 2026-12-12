@@ -40,10 +40,10 @@ Toàn bộ thí nghiệm đã chạy xong trên **Google Colab Pro (Tesla T4, Py
 
 | File | Vai trò |
 | :--- | :--- |
-| `src/App.tsx` | Điều hướng 3 route: `#/` (Landing), `#/studio` (MVP 3D Studio), `#/video` (Launch Film 60s). |
+| `src/App.tsx` | Điều hướng: `/` (trang giới thiệu), `/studio` (Studio, cần đăng nhập), `/video` (phim giới thiệu), `/login`, `/register`. |
 | `src/pages/LandingPage.tsx` | Trang Marketing thương mại (Wayve Light-to-Dark + Hero 3D LiDAR + bảng JSON kiểu WorldQuant + kết quả đối chứng). |
 | `src/pages/FoxgloveStudio.tsx` | Trang sản phẩm MVP tối giản (Foxglove dark theme): Split-Screen `E0` vs `E5_v2` đồng bộ camera, thanh trượt mưa `0–60 mm/h`, chèn xe máy/người đi bộ trực tiếp, xuất JSON, tab ROI. |
-| `src/components/LaunchVideoPlayer.tsx` | Trình phát Launch Video 60s (5 Act tiếng Anh) chạy real-time bằng Three.js + nút `OBS Clean Record` để quay màn hình 1080p60. |
+| `src/components/FilmPlayer.tsx` | Trình phát phim giới thiệu 78 giây (`public/landing/v31/synthetic-film.mp4`). |
 | `src/components/LidarViewport.tsx` | Bộ render WebGL/Three.js (`#000000`), bảng màu Electric Blue→Emerald (`cinema`), lọc mưa Beer-Lambert phía client, vẽ box 3D (`E0`, `E0 missed`, `E5_v2`, `GT`). |
 | `src/components/RoiDashboard.tsx` | Biểu đồ đối chứng thực nghiệm thật + công thức & thanh trượt ROI VinFast. |
 | `src/data/realMetrics.ts` | Dữ liệu chuẩn hóa từ `TRUE_RAIN_BENCHMARK_FINAL.json` và `wave2_calibration_report.json`. |
@@ -55,5 +55,5 @@ Toàn bộ thí nghiệm đã chạy xong trên **Google Colab Pro (Tesla T4, Py
 
 - **Slide Pitch & Storytelling:** Đọc Mục 1–2 của tài liệu này + chạy `http://localhost:5173/` để lấy thông điệp, số liệu và chụp ảnh màn hình Split-Screen (`sg_true_rain_1`: `18/61` vs `50/61`).
 - **Video Producer:** Đọc [VIDEO_PRODUCTION_GUIDE.md](../VIDEO_PRODUCTION_GUIDE.md) để lấy prompt Veo/Runway Act 1, hướng dẫn quay OBS từ `#/video` và `#/studio`, cùng kịch bản voiceover 60s.
-- **ROI & Gán nhãn thủ công:** Mở tab `Benchmark & ROI` tại `http://localhost:5173/#/studio` để kiểm tra công thức `N* = T_setup / (t_manual - t_QA)` và đối chiếu với mốc thực đo 3–5 frame.
-- **QA & Phản biện Q&A:** Chạy thử toàn bộ nút trên `/`, `#/studio`, `#/video`; đối chiếu các số liệu thô tại `web_3d_mvp/public/real_demo_assets/reports/TRUE_RAIN_BENCHMARK_FINAL.json`.
+- **ROI & Gán nhãn thủ công:** Mở tab `Benchmark & ROI` tại `http://localhost:5173/studio` để kiểm tra công thức `N* = T_setup / (t_manual - t_QA)` và đối chiếu với mốc thực đo 3–5 frame.
+- **QA & Phản biện Q&A:** Chạy thử toàn bộ nút trên `/`, `/studio`, `/video`; đối chiếu các số liệu thô tại `web_3d_mvp/public/real_demo_assets/reports/TRUE_RAIN_BENCHMARK_FINAL.json`.

@@ -1,12 +1,27 @@
-# LiDARSynthV — For a Clearer Autonomous Vision.
+# Synthetic (LiDARSynthV): kiến tạo hệ thống dữ liệu trọn vẹn
 
-**Physics-Driven 3D LiDAR Synthetic Data & Auto-Annotation MVP** dành cho bài toán xe tự lái **VinFast tại Việt Nam** (mưa nhiệt đới cường độ cao `0–55 mm/h`, mặt đường ướt phản xạ gương, đêm tối và mật độ xe máy/người đi bộ dày đặc — không dùng kịch bản tuyết).
+**Nhóm G03-T024 · BlueTeam · N3-08C**
 
----
+Synthetic tạo dữ liệu LiDAR cho xe tự lái trong những tình huống hiếm gặp ở Việt Nam: mưa lớn, mặt đường ướt, nước bắn, vật bị che khuất, xe máy dày đặc. Hệ thống làm 4 việc:
 
-## 1. Chạy nhanh Web 3D trên máy (cho thành viên nhóm)
+1. Lấy bản quét LiDAR thật lúc trời khô ráo.
+2. Thêm mưa theo đúng vật lý.
+3. Chèn người và xe thật vào cảnh.
+4. Xuất dữ liệu có sẵn nhãn 3D để huấn luyện mô hình.
 
-Yêu cầu: **Node.js >= 18** (`node -v`).
+## Sản phẩm gồm 3 phần
+
+| Phần | Đường dẫn | Dùng để làm gì |
+|---|---|---|
+| Trang giới thiệu | `/` | Giới thiệu dự án và kết quả thực nghiệm, song ngữ Việt và Anh |
+| Synthetic Studio | `/studio` (cần đăng nhập) | Công cụ 3D: mô phỏng mưa, chèn vật thể, gán nhãn, theo dõi vật thể, xuất dữ liệu |
+| Phim giới thiệu | `/video` | Phim 78 giây về dự án |
+
+Video trình diễn Studio dài 146 giây, có nhạc nền, nằm tại `web_3d_mvp/public/landing/v31/studio-showcase.mp4`.
+
+## Chạy trên máy
+
+Cần **Node.js 18 trở lên**.
 
 ```bash
 git clone https://github.com/leejihoon-quant/G03-T024-BlueTeam-N3-08C-LiDARSynthV.git
@@ -15,50 +30,72 @@ npm install
 npm run dev
 ```
 
-Mở trình duyệt tại `http://localhost:5173/` để xem đủ **3 màn hình**:
-1. **Marketing Landing (`/`):** `http://localhost:5173/` — Giới thiệu dự án (Wayve-style Light-to-Dark), Hero chạy 3D LiDAR thật, khối kiến trúc vật lý + bảng JSON thực nghiệm kiểu WorldQuant, và bảng đối chứng mưa thật.
-2. **MVP 3D Studio (`/studio`):** `http://localhost:5173/studio` (cần đăng nhập: `/login`, đăng ký: `/register`) — Giao diện tối giản kiểu Foxglove:
-   - **Split E0 vs E5:** So sánh song song đồng bộ camera giữa `E0` (trời quang, box đỏ = bỏ sót) và `E5_v2` (LiDARSynthV) trên 5 cảnh mưa thật Singapore + 3 cảnh physics sweep (`0 / 35 / 55 mm/h`).
-   - **3D Viewport:** Thanh trượt mưa Beer-Lambert trực tiếp (`0–60 mm/h`), bảng màu (`cinema / physics / intensity / height`), nút chèn `+ Motorbike` / `+ Pedestrian`.
-   - **Auto-Labels JSON:** Xem, copy và tải xuống nhãn 3D 7-DOF tự động sinh.
-   - **Benchmark & ROI:** Biểu đồ thực nghiệm thật + máy tính tiết kiệm giờ công & chi phí gán nhãn cho VinFast.
-3. **60s Launch Film (`/video`):** `http://localhost:5173/video` — Trình phát 5 Act tiếng Anh chạy 60fps kèm chế độ `OBS Clean Record` để quay video ra mắt.
+Mở `http://localhost:5173/`. Lệnh `npm run dev` chạy cùng lúc hai thứ:
 
----
+- trang web (Vite);
+- máy chủ API: Cloudflare Worker ở cổng 8787, kèm cơ sở dữ liệu D1 chạy trên máy.
 
-## 2. Kết quả thực nghiệm đã kiểm chứng (Google Colab Pro · Real Rain)
+Chỉ muốn xem giao diện, không cần đăng nhập: chạy `npm run dev:web`.
 
-- **Hiệu chỉnh vật lý mưa (`wave2_calibration_report.json`):** So với nhiễu ngẫu nhiên `E2` (`combined_js = 0.0442`), mô hình vật lý Beer-Lambert + Wet Road của `LiDARSynthV` đạt **`combined_js = 0.0100`** (`js_range = 0.0004`) — **gần mưa thật hơn +77.38%**.
-- **Đánh giá trên mưa thật (`TRUE_RAIN_BENCHMARK_FINAL.json` — 38 scene mưa thật / 16 scene mưa Singapore, không dùng mưa thật lúc train):**
+## Kết quả chính
 
-| Model | Clear mAP | All Rain mAP | SG Rain mAP | SG Rain Motorbike AP | SG Rain Ped AP | 0–15m Car AP | 30–48m Moto AP |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `E0` · Clear-Only Baseline | 15.84 | 13.53 | 15.88 | 1.01 | 7.49 | 73.28 | 0.00 |
-| `E1` · Standard 3D Aug (2-seed Mean) | 29.11 | 24.04 | 26.93 | 3.93 | 19.42 | 90.44 | 0.04 |
-| `E2` · Naive Random Noise | 28.48 | 25.26 | 27.51 | 6.02 | 17.34 | 90.40 | 0.00 |
-| `E3` · Rain Physics Only | 25.81 | 21.70 | 25.09 | 5.87 | 16.86 | 91.01 | 0.00 |
-| **`E5_v2` · LiDARSynthV (Full)** | **28.84** | **25.30** | **28.36** | **9.29 (9.2× E0)** | **20.34** | **90.96** | **2.64** |
+| Kết quả | Con số | Ghi chú |
+|---|---|---|
+| Nhận diện trong **mưa thật** | **+2,6 mAP** (KTC 95%: +1,5 đến +4,1) | CenterPoint-Pillars trên nuScenes, 446 khung hình mưa thật, mỗi cấu hình chạy 3 lần |
+| Nhận diện ban đêm | **+2,8 mAP** (KTC 95%: +0,4 đến +5,2) | Cùng thí nghiệm |
+| Xe máy trong mưa thật | **+2,5 AP** | Cùng thí nghiệm |
+| Độ giống mưa thật | **gần hơn 77%** so với nhiễu ngẫu nhiên | Độ lệch JS: 0,0100 so với 0,0442 |
+| Mô hình hoàn chỉnh (PillarNet-18) | **49,4 mAP** | Đo trên 3.000 khung hình **mưa mô phỏng**, không phải mưa thật |
 
-- **Khung hình tiêu biểu `sg_true_rain_1` (61 GT boxes):** `E0` nhận diện `18/61` vs `E5_v2` nhận diện **`50/61`** (**+32 xe máy & người đi bộ phục hồi**).
+Con số +2,6 mAP và con số 49,4 mAP đo trên hai bộ kiểm tra khác nhau. Không so sánh trực tiếp hai con số này.
 
----
+## Tài liệu
 
-## 3. Cấu trúc kho mã nguồn (Đọc ở đâu?)
+| Tài liệu | Nội dung |
+|---|---|
+| [Sơ đồ kiến trúc](docs/KIEN_TRUC.md) | Các khối của hệ thống và cách chúng nối với nhau |
+| [Đặc tả và thiết kế](docs/DAC_TA_THIET_KE.md) | Yêu cầu, tính năng, dữ liệu, API, giao diện |
+| [Kiểm thử](docs/KIEM_THU.md) | Cách kiểm thử, các ca kiểm thử và kết quả |
+| [Nhật ký tuần](docs/NHAT_KY_TUAN.md) | Nhóm đã làm gì mỗi tuần |
+| [Hướng dẫn dự án](docs/PROJECT_GUIDE.md) | Giới thiệu dự án cho thành viên mới |
+| [Tính năng Studio](STUDIO_SHOWCASE.md) | Các tính năng chính của Studio và cách trình diễn |
+| [Object Bank](docs/OBJECT_BANK.md), [Object Bank Tracks](docs/OBJECT_BANK_TRACKS.md) | Kho vật thể thật dùng để chèn vào cảnh |
 
-| Thư mục / Tệp | Nội dung |
-| :--- | :--- |
-| [docs/PROJECT_GUIDE.md](docs/PROJECT_GUIDE.md) | **Tài liệu đọc hiểu tổng quan cho đồng đội** (kiến trúc, vật lý, kết quả, bản đồ file). |
-| [VIDEO_PRODUCTION_GUIDE.md](VIDEO_PRODUCTION_GUIDE.md) | Hướng dẫn dựng Video ra mắt 60s (prompt AI Act 1 + quay OBS `/video` & `/studio` + script). |
-| `web_3d_mvp/src/pages/LandingPage.tsx` | Trang Marketing Landing (`/`). |
-| `web_3d_mvp/src/pages/FoxgloveStudio.tsx` | Trang MVP 3D Studio (`/studio`). |
-| `web_3d_mvp/src/components/LaunchVideoPlayer.tsx` | Trình phát Launch Film 60s (`/video`). |
-| `web_3d_mvp/src/components/LidarViewport.tsx` | Bộ render point cloud Three.js 60fps + lọc mưa Beer-Lambert + đồng bộ Split-Screen. |
-| `web_3d_mvp/src/components/RoiDashboard.tsx` | Bảng thực nghiệm & máy tính ROI VinFast. |
-| `web_3d_mvp/src/data/realMetrics.ts` | Toàn bộ số liệu thực nghiệm thật trích từ Colab JSON. |
-| `web_3d_mvp/public/real_demo_assets/` | 5 scene mưa thật Singapore `.bin/.json`, 4 scene calibration sweep, và 13 file JSON báo cáo Colab. |
-| `python_pipeline/physics_engine.py` | Lõi mô phỏng vật lý (ground seg, VN object insertion, Spherical Z-buffer, Beer-Lambert rain, wet road). |
-| `python_pipeline/centerpoint_pillars.py` | Mô hình CenterPoint-Pillars viết thuần PyTorch 2.x (chạy trên Python 3.13 / Colab Pro). |
-| `python_pipeline/train_experiment.py` | Pipeline train & đánh giá `E0–E6` theo dải khoảng cách (`0–15m / 15–30m / 30–48m`). |
-| `python_pipeline/fast_nuscenes.py` | Bộ đọc nuScenes thuần `json + numpy` không phụ thuộc `nuscenes-devkit`. |
-| `colab_orchestrator/` | Bộ điều phối chạy song song nhiều Google Colab Pro qua GitHub (`colab_worker.py`, `controller.py`). |
-| `delegation_pack/` | Tài liệu phân công công việc & nội dung cho các thành viên vệ tinh. |
+## Cấu trúc thư mục
+
+| Thư mục | Nội dung |
+|---|---|
+| `web_3d_mvp/src/pages/` | Trang giới thiệu (`LandingPage.tsx`; nội dung Việt và Anh trong `landingCopy.ts`) và Studio (`FoxgloveStudio.tsx`) |
+| `web_3d_mvp/src/components/` | Khung nhìn 3D, trình phát phim, gán nhãn, đăng nhập, bảng dữ liệu |
+| `web_3d_mvp/src/lib/`, `src/utils/` | Mô phỏng thời tiết và cảm biến trên trình duyệt, gán nhãn tự động, theo dõi vật thể, kiểm tra xung đột, xuất dữ liệu |
+| `web_3d_mvp/worker/` | Máy chủ API: đăng nhập, Object Bank, lưu point cloud |
+| `web_3d_mvp/migrations/` | Cấu trúc cơ sở dữ liệu D1 |
+| `python_pipeline/` | Lõi vật lý (`physics_engine.py`, `studio_sim.py`), huấn luyện và đánh giá mô hình |
+| `notebooks/` | Notebook Colab cho các thí nghiệm E7, E8, E9 |
+| `colab_orchestrator/`, `jobs/` | Điều phối nhiều máy Colab chạy song song |
+| `tests/` | Kiểm thử tự động cho lõi vật lý |
+
+## Kiểm thử nhanh
+
+```bash
+pip install numpy pytest
+python -m pytest tests -q
+cd web_3d_mvp && npm run build
+```
+
+- Lệnh `pytest` chạy 13 ca kiểm thử lõi vật lý.
+- Lệnh `npm run build` kiểm tra kiểu TypeScript và đóng gói bản chạy thật.
+
+## Nhóm
+
+| Thành viên | Vai trò |
+|---|---|
+| Hoan Thien | Trưởng nhóm nghiên cứu |
+| Thanh Duc, Tien Dung | Dữ liệu và huấn luyện |
+| Quang Chung | Thuật toán |
+| Minh Hieu | Máy chủ và hạ tầng cloud |
+
+## Nguồn dữ liệu
+
+- **nuScenes (Motional):** bản quét LiDAR, dùng cho nghiên cứu phi thương mại.
+- **Toronto-3D:** đám mây điểm đường phố, chỉ dùng cho hình minh họa (giấy phép CC BY-NC 4.0).

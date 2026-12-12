@@ -294,3 +294,33 @@ export const WORLDQUANT_JSON_STREAM = `{
     "status": "VERIFIED_ON_REAL_RAIN"
   }
 }`;
+
+/**
+ * Latest measured result, the one shown in film v3.1: CenterPoint-Pillars on nuScenes, E1 (baseline) vs E7
+ * (+ Synthetic rain / night data), 3 seeds each, mAP over car / motorbike / pedestrian, scene-level bootstrap.
+ * Source: RECIPE_E9_BENCHMARK.json (Colab, 2026-12-11), group_means.old and bootstrap["E7-E1"].old.
+ */
+export const REAL_E7_RESULT = {
+  rainFrames: 446,
+  rain: { base: 24.0, ours: 26.5, diff: 2.6, ci: [1.51, 4.06] as [number, number] },
+  night: { base: 26.74, ours: 29.49, diff: 2.77, ci: [0.35, 5.15] as [number, number] },
+  rainMotoDiff: 2.51,
+  seeds: 3,
+};
+
+/**
+ * Final detector, the one in film v3.3's Train beat: PillarNet-18 trained on Synthetic data, test with TTA on
+ * 3,000 held-out frames of simulated 30 mm/h rain. A simulated-rain score: never shown on one axis with E7.
+ */
+export const REAL_FINAL_DETECTOR = {
+  map: 49.4,
+  testFrames: 3000,
+  trainSamples: 13100,
+  classes: [
+    { id: 'car', ap: 80.6 },
+    { id: 'truck', ap: 66.0 },
+    { id: 'pedestrian', ap: 64.8 },
+    { id: 'motorcycle', ap: 21.9 },
+    { id: 'bicycle', ap: 13.6 },
+  ] as { id: 'car' | 'truck' | 'pedestrian' | 'motorcycle' | 'bicycle'; ap: number }[],
+};
