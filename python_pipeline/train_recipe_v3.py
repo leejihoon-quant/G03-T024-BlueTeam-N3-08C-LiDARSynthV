@@ -166,7 +166,7 @@ def loss_v3(hm_logits, reg_pred, hm_gt, reg_gt, reg_mask):
     return hm_l + 2.0 * l1, float(hm_l.item()), float(l1.item())
 
 
-def train_run(tag: str, studio: bool, seed: int, epochs: int, nusc, tokens, bank, lr=2e-3, bs=16):
+def train_run(tag: str, studio: bool, seed: int, epochs: int, nusc, tokens, bank, lr=2e-3, bs=16, ds=None):
     final = T.CKPT_DIR / f"{tag}_final.pth"
     if final.exists():
         print(f"[{tag}] done already, skipping", flush=True)
@@ -174,7 +174,8 @@ def train_run(tag: str, studio: bool, seed: int, epochs: int, nusc, tokens, bank
     T.set_all_seeds(seed)
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     amp = dev.type == "cuda"
-    ds = RecipeDataset(nusc, tokens, studio, bank, seed)
+    if ds is None:
+        ds = RecipeDataset(nusc, tokens, studio, bank, seed)
     model = CenterPointPillars().to(dev)
     ema = copy.deepcopy(model).eval()
     for p in ema.parameters():
@@ -347,7 +348,8 @@ def boot(fa: List[Dict], fb: List[Dict], scene_of: List[str], n: int = 1000, see
     return {"scenes": len(scenes), "resamples": n, **res}
 
 
-def evaluate_all(nusc, seeds: List[int], dev) -> None:
+def evaluate_all(nusc, seeds: List[int], dev, groups=("E1", "E7", "R1", "R8"),
+                 pairs=(("R8", "R1"), ("R8", "E1"), ("R1", "E1"), ("E7", "E1")), out_name="RECIPE_V3_BENCHMARK.json") -> None:
     splits = json.loads((T.SUBSET_DIR / "splits.json").read_text(encoding="utf-8"))
     pool = splits.get("val_rain", []) + splits.get("test_rain", [])
     is_rain = lambda s: "rain" in s["description"].lower() or "wet" in s["description"].lower()  # noqa: E731
@@ -358,7 +360,7 @@ def evaluate_all(nusc, seeds: List[int], dev) -> None:
         "clear": T.collect_tokens_for_scenes(nusc, splits["test_clear"], max_frames=400),
         "night_dry": T.collect_tokens_for_scenes(nusc, [s for s in pool if not is_rain(s)], max_frames=400),
     }
-    groups = {g: [f"{g}_s{s}" for s in seeds] for g in ("E1", "E7", "R1", "R8")}
+    groups = {g: [f"{g}_s{s}" for s in seeds] for g in groups}
     report = {"sets": {k: len(v) for k, v in sets.items()}, "protocols": {
         "old": "no TTA, score >= 0.22, top 50, every GT box scored (as in TRUE_RAIN_BENCHMARK / STUDIO_V2)",
         "v3": "flip TTA (4 flips for R*, the 2 y-flips E* were trained with), score >= 0.02, top 300, GT boxes with no LiDAR point not scored"},
@@ -389,7 +391,7 @@ def evaluate_all(nusc, seeds: List[int], dev) -> None:
                 report["group_means"].setdefault(p, {})[g] = {
                     name: {k: round(float(np.mean([report["models"][t][p][name][k] for t in members])), 2)
                            for k in ("mAP", "AP_car", "AP_motorbike", "AP_pedestrian")} for name in sets}
-    for a, b in (("R8", "R1"), ("R8", "E1"), ("R1", "E1"), ("E7", "E1")):
+    for a, b in pairs:
         if not (have[a] and have[b]):
             continue
         for p in ("old", "v3"):
@@ -398,7 +400,7 @@ def evaluate_all(nusc, seeds: List[int], dev) -> None:
                 bs = boot([FL[p][name][t] for t in have[a]], [FL[p][name][t] for t in have[b]], scene_of)
                 report["bootstrap"].setdefault(f"{a}-{b}", {}).setdefault(p, {})[name] = bs
                 print(f"[bootstrap] {a}-{b} {p:3s} {name:13s}: {bs['mAP']}", flush=True)
-    out_f = T.RESULTS_DIR / "RECIPE_V3_BENCHMARK.json"
+    out_f = T.RESULTS_DIR / out_name
     out_f.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(f"[eval] wrote {out_f}", flush=True)
 
